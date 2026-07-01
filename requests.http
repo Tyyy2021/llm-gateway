@@ -1,0 +1,88 @@
+### M0 non-streaming chat completion
+POST http://localhost:8080/v1/chat/completions
+Authorization: Bearer gw_test_key
+Content-Type: application/json
+
+{
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "messages": [
+    {
+      "role": "user",
+      "content": "你好，用一句话介绍你自己。"
+    }
+  ]
+}
+
+### Models exposed by the gateway
+GET http://localhost:8080/v1/models
+
+### Streaming chat completion
+POST http://localhost:8080/v1/chat/completions
+Authorization: Bearer gw_test_key
+Content-Type: application/json
+
+{
+  "model": "deepseek-chat",
+  "stream": true,
+  "stream_options": {
+    "include_usage": true
+  },
+  "temperature": 0.2,
+  "messages": [
+    {
+      "role": "user",
+      "content": "用三句话介绍 SSE 流式输出。"
+    }
+  ]
+}
+
+### Invalid gateway key should return OpenAI-style 401
+POST http://localhost:8080/v1/chat/completions
+Authorization: Bearer wrong_key
+Content-Type: application/json
+
+{
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "messages": [
+    {
+      "role": "user",
+      "content": "这个请求应该被网关鉴权拒绝。"
+    }
+  ]
+}
+
+### Bypass exact cache for a single request
+POST http://localhost:8080/v1/chat/completions
+Authorization: Bearer gw_test_key
+x-gateway-cache: off
+Content-Type: application/json
+
+{
+  "model": "deepseek-chat",
+  "temperature": 0.2,
+  "messages": [
+    {
+      "role": "user",
+      "content": "这次请求不要走缓存。"
+    }
+  ]
+}
+
+### Weighted routing demo request
+# Run with: mvn spring-boot:run -Dspring-boot.run.profiles=weighted-demo
+POST http://localhost:8080/v1/chat/completions
+Authorization: Bearer gw_test_key
+Content-Type: application/json
+
+{
+  "model": "deepseek-chat",
+  "temperature": 0.9,
+  "messages": [
+    {
+      "role": "user",
+      "content": "route demo"
+    }
+  ]
+}

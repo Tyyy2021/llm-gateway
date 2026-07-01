@@ -1,0 +1,73 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: llm-gateway
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+gateway:
+  auth:
+    enabled: true
+    api-keys:
+      - id: dev-key
+        tenant: local-dev
+        # SHA-256 of "gw_test_key". Real deployments should provision hashes, never plaintext keys.
+        key-hash: dd64f65d484c1e9f334aa12360b5cc4e19690e003743d31d2b4ee2bbc24010cc
+        enabled: true
+        rate-qps: 5
+        burst: 10
+  rate-limit:
+    enabled: true
+    fail-open: false
+    key-prefix: bucket
+  cache:
+    exact:
+      enabled: true
+      ttl: 30m
+      only-when-temperature-below: 0.3
+      allow-missing-temperature: false
+      key-prefix: cache:exact
+  routing:
+    # model-alias keeps provider order stable; weighted enables smooth weighted primary selection.
+    strategy: model-alias
+  resilience:
+    timeout: 15s
+    retry:
+      max-attempts: 3
+      backoff: 200ms
+    circuit-breaker:
+      failure-rate-threshold: 50
+      sliding-window-size: 20
+      minimum-number-of-calls: 5
+      wait-duration-open: 10s
+      permitted-calls-half-open: 3
+  providers:
+    # Enable this mock provider for local fallback demos:
+    # - name: broken
+    #   type: mock
+    #   enabled: true
+    #   base-url: http://mock.local
+    #   mock-behavior: fail-500
+    #   mock-response: broken
+    #   models:
+    #     - deepseek-chat
+    - name: deepseek
+      type: openai-compatible
+      base-url: https://api.deepseek.com
+      api-key: ${DEEPSEEK_API_KEY:}
+      weight: 100
+      models:
+        - deepseek-chat
+        - deepseek-reasoner
+  http-client:
+    response-timeout: 60s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

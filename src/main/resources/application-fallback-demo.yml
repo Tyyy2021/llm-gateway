@@ -1,0 +1,32 @@
+gateway:
+  cache:
+    exact:
+      enabled: false
+  resilience:
+    timeout: 5s
+    retry:
+      max-attempts: 1
+      backoff: 100ms
+    circuit-breaker:
+      failure-rate-threshold: 50
+      sliding-window-size: 4
+      minimum-number-of-calls: 2
+      wait-duration-open: 10s
+      permitted-calls-half-open: 1
+  providers:
+    - name: broken
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      mock-behavior: fail-500
+      mock-response: broken
+      models:
+        - deepseek-chat
+    - name: deepseek
+      type: openai-compatible
+      enabled: true
+      base-url: https://api.deepseek.com
+      api-key: ${DEEPSEEK_API_KEY:}
+      models:
+        - deepseek-chat
+        - deepseek-reasoner

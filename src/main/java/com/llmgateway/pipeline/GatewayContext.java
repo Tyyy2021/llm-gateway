@@ -1,0 +1,95 @@
+package com.llmgateway.pipeline;
+
+import com.llmgateway.api.dto.ChatRequest;
+import com.llmgateway.auth.ApiKeyInfo;
+import com.llmgateway.router.RoutingDecision;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.http.HttpHeaders;
+
+public class GatewayContext {
+
+    private final String requestId;
+    private final ChatRequest request;
+    private final HttpHeaders requestHeaders;
+    private final long startNanos;
+    private final Instant createdAt;
+    private ApiKeyInfo apiKey;
+    private RoutingDecision routingDecision;
+    private String upstreamProvider;
+    private String cacheStatus = "BYPASS";
+    private String cacheKey;
+
+    private GatewayContext(ChatRequest request, HttpHeaders requestHeaders) {
+        this.requestId = UUID.randomUUID().toString();
+        this.request = request;
+        this.requestHeaders = HttpHeaders.readOnlyHttpHeaders(requestHeaders);
+        this.startNanos = System.nanoTime();
+        this.createdAt = Instant.now();
+    }
+
+    public static GatewayContext create(ChatRequest request, HttpHeaders requestHeaders) {
+        return new GatewayContext(request, requestHeaders);
+    }
+
+    public String requestId() {
+        return requestId;
+    }
+
+    public ChatRequest request() {
+        return request;
+    }
+
+    public HttpHeaders requestHeaders() {
+        return requestHeaders;
+    }
+
+    public long startNanos() {
+        return startNanos;
+    }
+
+    public Instant createdAt() {
+        return createdAt;
+    }
+
+    public Optional<ApiKeyInfo> apiKey() {
+        return Optional.ofNullable(apiKey);
+    }
+
+    public void apiKey(ApiKeyInfo apiKey) {
+        this.apiKey = apiKey;
+    }
+
+    public Optional<RoutingDecision> routingDecision() {
+        return Optional.ofNullable(routingDecision);
+    }
+
+    public void routingDecision(RoutingDecision routingDecision) {
+        this.routingDecision = routingDecision;
+    }
+
+    public Optional<String> upstreamProvider() {
+        return Optional.ofNullable(upstreamProvider);
+    }
+
+    public void upstreamProvider(String upstreamProvider) {
+        this.upstreamProvider = upstreamProvider;
+    }
+
+    public String cacheStatus() {
+        return cacheStatus;
+    }
+
+    public void cacheStatus(String cacheStatus) {
+        this.cacheStatus = cacheStatus;
+    }
+
+    public Optional<String> cacheKey() {
+        return Optional.ofNullable(cacheKey);
+    }
+
+    public void cacheKey(String cacheKey) {
+        this.cacheKey = cacheKey;
+    }
+}

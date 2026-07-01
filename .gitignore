@@ -1,0 +1,8 @@
+target/
+.idea/
+*.iml
+.vscode/
+
+.env
+DESIGN.md
+LLM网关-设计与实现交接.md

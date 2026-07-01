@@ -1,0 +1,522 @@
+package com.llmgateway.config;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.validation.annotation.Validated;
+
+@Validated
+@ConfigurationProperties(prefix = "gateway")
+public class GatewayProperties {
+
+    @Valid
+    @NotEmpty
+    private List<Provider> providers = new ArrayList<>();
+
+    @Valid
+    private HttpClient httpClient = new HttpClient();
+
+    @Valid
+    private Auth auth = new Auth();
+
+    @Valid
+    private RateLimit rateLimit = new RateLimit();
+
+    @Valid
+    private Cache cache = new Cache();
+
+    @Valid
+    private Routing routing = new Routing();
+
+    @Valid
+    private Resilience resilience = new Resilience();
+
+    public List<Provider> getProviders() {
+        return providers;
+    }
+
+    public void setProviders(List<Provider> providers) {
+        this.providers = providers;
+    }
+
+    public HttpClient getHttpClient() {
+        return httpClient;
+    }
+
+    public void setHttpClient(HttpClient httpClient) {
+        this.httpClient = httpClient;
+    }
+
+    public Auth getAuth() {
+        return auth;
+    }
+
+    public void setAuth(Auth auth) {
+        this.auth = auth;
+    }
+
+    public RateLimit getRateLimit() {
+        return rateLimit;
+    }
+
+    public void setRateLimit(RateLimit rateLimit) {
+        this.rateLimit = rateLimit;
+    }
+
+    public Cache getCache() {
+        return cache;
+    }
+
+    public void setCache(Cache cache) {
+        this.cache = cache;
+    }
+
+    public Routing getRouting() {
+        return routing;
+    }
+
+    public void setRouting(Routing routing) {
+        this.routing = routing;
+    }
+
+    public Resilience getResilience() {
+        return resilience;
+    }
+
+    public void setResilience(Resilience resilience) {
+        this.resilience = resilience;
+    }
+
+    public Provider primaryProvider() {
+        return providers.stream()
+                .filter(Provider::isEnabled)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("No enabled LLM provider configured"));
+    }
+
+    public static class Provider {
+        @NotBlank
+        private String name;
+
+        @NotBlank
+        private String type = "openai-compatible";
+
+        @NotBlank
+        private String baseUrl;
+
+        private String apiKey;
+
+        private boolean enabled = true;
+
+        private List<String> models = new ArrayList<>();
+
+        private int weight = 100;
+
+        private String mockBehavior = "success";
+
+        private String mockResponse = "mock-ok";
+
+        private Duration mockDelay = Duration.ZERO;
+
+        public String getName() {
+            return name;
+        }
+
+        public void setName(String name) {
+            this.name = name;
+        }
+
+        public String getType() {
+            return type;
+        }
+
+        public void setType(String type) {
+            this.type = type;
+        }
+
+        public String getBaseUrl() {
+            return baseUrl;
+        }
+
+        public void setBaseUrl(String baseUrl) {
+            this.baseUrl = baseUrl;
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+            this.apiKey = apiKey;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<String> getModels() {
+            return models;
+        }
+
+        public void setModels(List<String> models) {
+            this.models = models;
+        }
+
+        public int getWeight() {
+            return weight;
+        }
+
+        public void setWeight(int weight) {
+            this.weight = weight;
+        }
+
+        public String getMockBehavior() {
+            return mockBehavior;
+        }
+
+        public void setMockBehavior(String mockBehavior) {
+            this.mockBehavior = mockBehavior;
+        }
+
+        public String getMockResponse() {
+            return mockResponse;
+        }
+
+        public void setMockResponse(String mockResponse) {
+            this.mockResponse = mockResponse;
+        }
+
+        public Duration getMockDelay() {
+            return mockDelay;
+        }
+
+        public void setMockDelay(Duration mockDelay) {
+            this.mockDelay = mockDelay;
+        }
+    }
+
+    public static class HttpClient {
+        private Duration responseTimeout = Duration.ofSeconds(60);
+
+        public Duration getResponseTimeout() {
+            return responseTimeout;
+        }
+
+        public void setResponseTimeout(Duration responseTimeout) {
+            this.responseTimeout = responseTimeout;
+        }
+    }
+
+    public static class Auth {
+        private boolean enabled = true;
+
+        @Valid
+        private List<ApiKey> apiKeys = new ArrayList<>();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public List<ApiKey> getApiKeys() {
+            return apiKeys;
+        }
+
+        public void setApiKeys(List<ApiKey> apiKeys) {
+            this.apiKeys = apiKeys;
+        }
+    }
+
+    public static class ApiKey {
+        @NotBlank
+        private String id;
+
+        @NotBlank
+        private String keyHash;
+
+        @NotBlank
+        private String tenant = "default";
+
+        private boolean enabled = true;
+
+        private int rateQps = 20;
+
+        private int burst = 40;
+
+        public String getId() {
+            return id;
+        }
+
+        public void setId(String id) {
+            this.id = id;
+        }
+
+        public String getKeyHash() {
+            return keyHash;
+        }
+
+        public void setKeyHash(String keyHash) {
+            this.keyHash = keyHash;
+        }
+
+        public String getTenant() {
+            return tenant;
+        }
+
+        public void setTenant(String tenant) {
+            this.tenant = tenant;
+        }
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public int getRateQps() {
+            return rateQps;
+        }
+
+        public void setRateQps(int rateQps) {
+            this.rateQps = rateQps;
+        }
+
+        public int getBurst() {
+            return burst;
+        }
+
+        public void setBurst(int burst) {
+            this.burst = burst;
+        }
+    }
+
+    public static class RateLimit {
+        private boolean enabled = true;
+
+        private boolean failOpen = false;
+
+        private String keyPrefix = "bucket";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public boolean isFailOpen() {
+            return failOpen;
+        }
+
+        public void setFailOpen(boolean failOpen) {
+            this.failOpen = failOpen;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+    }
+
+    public static class Cache {
+        @Valid
+        private Exact exact = new Exact();
+
+        public Exact getExact() {
+            return exact;
+        }
+
+        public void setExact(Exact exact) {
+            this.exact = exact;
+        }
+    }
+
+    public static class Exact {
+        private boolean enabled = true;
+
+        private Duration ttl = Duration.ofMinutes(30);
+
+        private double onlyWhenTemperatureBelow = 0.3;
+
+        private boolean allowMissingTemperature = false;
+
+        private String keyPrefix = "cache:exact";
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public double getOnlyWhenTemperatureBelow() {
+            return onlyWhenTemperatureBelow;
+        }
+
+        public void setOnlyWhenTemperatureBelow(double onlyWhenTemperatureBelow) {
+            this.onlyWhenTemperatureBelow = onlyWhenTemperatureBelow;
+        }
+
+        public boolean isAllowMissingTemperature() {
+            return allowMissingTemperature;
+        }
+
+        public void setAllowMissingTemperature(boolean allowMissingTemperature) {
+            this.allowMissingTemperature = allowMissingTemperature;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+    }
+
+    public static class Routing {
+        private String strategy = "model-alias";
+
+        public String getStrategy() {
+            return strategy;
+        }
+
+        public void setStrategy(String strategy) {
+            this.strategy = strategy;
+        }
+    }
+
+    public static class Resilience {
+        private Duration timeout = Duration.ofSeconds(15);
+
+        @Valid
+        private Retry retry = new Retry();
+
+        @Valid
+        private CircuitBreaker circuitBreaker = new CircuitBreaker();
+
+        public Duration getTimeout() {
+            return timeout;
+        }
+
+        public void setTimeout(Duration timeout) {
+            this.timeout = timeout;
+        }
+
+        public Retry getRetry() {
+            return retry;
+        }
+
+        public void setRetry(Retry retry) {
+            this.retry = retry;
+        }
+
+        public CircuitBreaker getCircuitBreaker() {
+            return circuitBreaker;
+        }
+
+        public void setCircuitBreaker(CircuitBreaker circuitBreaker) {
+            this.circuitBreaker = circuitBreaker;
+        }
+    }
+
+    public static class Retry {
+        private int maxAttempts = 3;
+
+        private Duration backoff = Duration.ofMillis(200);
+
+        public int getMaxAttempts() {
+            return maxAttempts;
+        }
+
+        public void setMaxAttempts(int maxAttempts) {
+            this.maxAttempts = maxAttempts;
+        }
+
+        public Duration getBackoff() {
+            return backoff;
+        }
+
+        public void setBackoff(Duration backoff) {
+            this.backoff = backoff;
+        }
+    }
+
+    public static class CircuitBreaker {
+        private float failureRateThreshold = 50;
+
+        private int slidingWindowSize = 20;
+
+        private int minimumNumberOfCalls = 5;
+
+        private Duration waitDurationOpen = Duration.ofSeconds(10);
+
+        private int permittedCallsHalfOpen = 3;
+
+        public float getFailureRateThreshold() {
+            return failureRateThreshold;
+        }
+
+        public void setFailureRateThreshold(float failureRateThreshold) {
+            this.failureRateThreshold = failureRateThreshold;
+        }
+
+        public int getSlidingWindowSize() {
+            return slidingWindowSize;
+        }
+
+        public void setSlidingWindowSize(int slidingWindowSize) {
+            this.slidingWindowSize = slidingWindowSize;
+        }
+
+        public int getMinimumNumberOfCalls() {
+            return minimumNumberOfCalls;
+        }
+
+        public void setMinimumNumberOfCalls(int minimumNumberOfCalls) {
+            this.minimumNumberOfCalls = minimumNumberOfCalls;
+        }
+
+        public Duration getWaitDurationOpen() {
+            return waitDurationOpen;
+        }
+
+        public void setWaitDurationOpen(Duration waitDurationOpen) {
+            this.waitDurationOpen = waitDurationOpen;
+        }
+
+        public int getPermittedCallsHalfOpen() {
+            return permittedCallsHalfOpen;
+        }
+
+        public void setPermittedCallsHalfOpen(int permittedCallsHalfOpen) {
+            this.permittedCallsHalfOpen = permittedCallsHalfOpen;
+        }
+    }
+}

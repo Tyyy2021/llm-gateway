@@ -1,0 +1,23 @@
+gateway:
+  cache:
+    exact:
+      enabled: false
+  routing:
+    strategy: weighted
+  providers:
+    - name: mock-fast
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      weight: 2
+      mock-response: mock-fast
+      models:
+        - deepseek-chat
+    - name: mock-cheap
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      weight: 1
+      mock-response: mock-cheap
+      models:
+        - deepseek-chat
