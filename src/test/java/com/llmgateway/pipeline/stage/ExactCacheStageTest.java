@@ -30,7 +30,8 @@ class ExactCacheStageTest {
         GatewayResponse response = GatewayResponse.ok(Map.of("content", "single-flight"));
         GatewayChain chain = context -> Mono.defer(() -> {
             upstreamCalls.incrementAndGet();
-            return upstream.asMono();
+            return upstream.asMono()
+                    .doOnNext(ignored -> context.providerBackedResponse(true));
         });
         GatewayContext owner = context();
         GatewayContext waiter = context();
@@ -63,6 +64,7 @@ class ExactCacheStageTest {
             if (attempt == 1) {
                 return Mono.error(new IllegalStateException("upstream failed"));
             }
+            context.providerBackedResponse(true);
             return Mono.just(GatewayResponse.ok(Map.of("attempt", attempt)));
         });
 
@@ -76,6 +78,35 @@ class ExactCacheStageTest {
 
         assertThat(upstreamCalls).hasValue(2);
         assertThat(exactCache.storeCalls).hasValue(1);
+    }
+
+    @Test
+    void storesOnlyProviderBackedSuccessfulResponses() {
+        TestExactCache exactCache = new TestExactCache();
+        ExactCacheStage stage = new ExactCacheStage(exactCache);
+        GatewayChain chain = context -> {
+            context.providerBackedResponse(true);
+            return Mono.just(GatewayResponse.ok(Map.of("content", "provider")));
+        };
+
+        StepVerifier.create(stage.handle(context(), chain))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("content", "provider")))
+                .verifyComplete();
+
+        assertThat(exactCache.storeCalls).hasValue(1);
+    }
+
+    @Test
+    void doesNotStoreSyntheticSuccessfulResponses() {
+        TestExactCache exactCache = new TestExactCache();
+        ExactCacheStage stage = new ExactCacheStage(exactCache);
+        GatewayChain chain = context -> Mono.just(GatewayResponse.ok(Map.of("content", "semantic-hit")));
+
+        StepVerifier.create(stage.handle(context(), chain))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("content", "semantic-hit")))
+                .verifyComplete();
+
+        assertThat(exactCache.storeCalls).hasValue(0);
     }
 
     private GatewayContext context() {

@@ -18,8 +18,11 @@ public class GatewayContext {
     private ApiKeyInfo apiKey;
     private RoutingDecision routingDecision;
     private String upstreamProvider;
+    private boolean providerBackedResponse;
     private String cacheStatus = "BYPASS";
     private String cacheKey;
+    private String semanticCacheStatus;
+    private String semanticBypassReason;
 
     private GatewayContext(ChatRequest request, HttpHeaders requestHeaders) {
         this.requestId = UUID.randomUUID().toString();
@@ -77,6 +80,14 @@ public class GatewayContext {
         this.upstreamProvider = upstreamProvider;
     }
 
+    public boolean providerBackedResponse() {
+        return providerBackedResponse;
+    }
+
+    public void providerBackedResponse(boolean providerBackedResponse) {
+        this.providerBackedResponse = providerBackedResponse;
+    }
+
     public String cacheStatus() {
         return cacheStatus;
     }
@@ -91,5 +102,21 @@ public class GatewayContext {
 
     public void cacheKey(String cacheKey) {
         this.cacheKey = cacheKey;
+    }
+
+    public Optional<String> semanticCacheStatus() {
+        return Optional.ofNullable(semanticCacheStatus);
+    }
+
+    public void semanticCacheStatus(String semanticCacheStatus) {
+        this.semanticCacheStatus = semanticCacheStatus;
+    }
+
+    public Optional<String> semanticBypassReason() {
+        return Optional.ofNullable(semanticBypassReason);
+    }
+
+    public void semanticBypassReason(String semanticBypassReason) {
+        this.semanticBypassReason = semanticBypassReason;
     }
 }

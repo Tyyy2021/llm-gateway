@@ -50,7 +50,7 @@ public class ExactCacheStage implements GatewayStage {
                             lookup.key(),
                             context,
                             () -> chain.next(context)
-                                    .flatMap(response -> writeThroughIfSuccessful(lookup.key(), response)));
+                                    .flatMap(response -> writeThroughIfSuccessful(lookup.key(), response, context)));
                 });
     }
 
@@ -59,8 +59,11 @@ public class ExactCacheStage implements GatewayStage {
         return !CACHE_OFF.equalsIgnoreCase(header) && exactCache.isCacheable(context.request());
     }
 
-    private Mono<GatewayResponse> writeThroughIfSuccessful(String key, GatewayResponse response) {
-        if (!HttpStatus.OK.equals(response.status())) {
+    private Mono<GatewayResponse> writeThroughIfSuccessful(
+            String key,
+            GatewayResponse response,
+            GatewayContext context) {
+        if (!HttpStatus.OK.equals(response.status()) || !context.providerBackedResponse()) {
             return Mono.just(response);
         }
         return exactCache.store(key, response.body())

@@ -1,0 +1,17 @@
+package com.llmgateway.semantic;
+
+public enum SemanticBypassReason {
+    DISABLED,
+    CACHE_OFF,
+    STREAM,
+    MISSING_TEMPERATURE,
+    HIGH_TEMPERATURE,
+    HIGH_TOP_P,
+    MULTIPLE_N,
+    TOOLS_PRESENT,
+    TOOL_CHOICE_PRESENT,
+    UNSUPPORTED_REQUEST_SHAPE,
+    UNSUPPORTED_EXTRA_FIELD,
+    UNSUPPORTED_MESSAGE_CONTENT,
+    LOOKUP_ERROR
+}

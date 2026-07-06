@@ -23,6 +23,9 @@ public class ProviderCallStage implements GatewayStage {
     @Override
     public Mono<GatewayResponse> handle(GatewayContext context, GatewayChain chain) {
         return resilientCaller.call(context)
-                .map(GatewayResponse::ok);
+                .map(body -> {
+                    context.providerBackedResponse(true);
+                    return GatewayResponse.ok(body);
+                });
     }
 }
