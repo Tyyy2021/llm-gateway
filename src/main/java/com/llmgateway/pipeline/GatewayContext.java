@@ -18,11 +18,15 @@ public class GatewayContext {
     private ApiKeyInfo apiKey;
     private RoutingDecision routingDecision;
     private String upstreamProvider;
+    private boolean providerCallAttempted;
+    private String actualUpstreamProvider;
     private boolean providerBackedResponse;
     private String cacheStatus = "BYPASS";
     private String cacheKey;
     private String semanticCacheStatus;
     private String semanticBypassReason;
+    private String semanticLookupResult;
+    private String semanticStoreResult;
 
     private GatewayContext(ChatRequest request, HttpHeaders requestHeaders) {
         this.requestId = UUID.randomUUID().toString();
@@ -80,6 +84,22 @@ public class GatewayContext {
         this.upstreamProvider = upstreamProvider;
     }
 
+    public boolean providerCallAttempted() {
+        return providerCallAttempted;
+    }
+
+    public void providerCallAttempted(boolean providerCallAttempted) {
+        this.providerCallAttempted = providerCallAttempted;
+    }
+
+    public Optional<String> actualUpstreamProvider() {
+        return Optional.ofNullable(actualUpstreamProvider);
+    }
+
+    public void actualUpstreamProvider(String actualUpstreamProvider) {
+        this.actualUpstreamProvider = actualUpstreamProvider;
+    }
+
     public boolean providerBackedResponse() {
         return providerBackedResponse;
     }
@@ -118,5 +138,21 @@ public class GatewayContext {
 
     public void semanticBypassReason(String semanticBypassReason) {
         this.semanticBypassReason = semanticBypassReason;
+    }
+
+    public Optional<String> semanticLookupResult() {
+        return Optional.ofNullable(semanticLookupResult);
+    }
+
+    public void semanticLookupResult(String semanticLookupResult) {
+        this.semanticLookupResult = semanticLookupResult;
+    }
+
+    public Optional<String> semanticStoreResult() {
+        return Optional.ofNullable(semanticStoreResult);
+    }
+
+    public void semanticStoreResult(String semanticStoreResult) {
+        this.semanticStoreResult = semanticStoreResult;
     }
 }

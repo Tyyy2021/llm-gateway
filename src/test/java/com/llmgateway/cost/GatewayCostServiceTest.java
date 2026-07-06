@@ -3,6 +3,9 @@ package com.llmgateway.cost;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.llmgateway.api.dto.ChatRequest;
 import com.llmgateway.config.GatewayProperties;
+import com.llmgateway.observability.CostBasis;
+import com.llmgateway.observability.GatewayObservationFactory;
+import com.llmgateway.observability.GatewayObservationSnapshot;
 import com.llmgateway.pipeline.GatewayContext;
 import com.llmgateway.router.RoutingDecision;
 import java.util.List;
@@ -42,6 +45,8 @@ class GatewayCostServiceTest {
         properties.getProviders().add(provider);
         GatewayContext context = context(provider, "MISS");
         context.upstreamProvider("deepseek");
+        context.actualUpstreamProvider("deepseek");
+        context.providerBackedResponse(true);
 
         assertThat(costService.calculate(context, responseBody(100, 50)))
                 .hasValueSatisfying(cost -> {
@@ -79,6 +84,106 @@ class GatewayCostServiceTest {
                     assertThat(cost.pricedProvider()).isEqualTo("deepseek");
                     assertThat(cost.costUsd()).isZero();
                     assertThat(cost.savedUsd()).isCloseTo(0.002, within(1.0e-12));
+                });
+    }
+
+    @Test
+    void calculatesEstimatedSavedCostForSemanticHitWithoutActualProviderCost() {
+        GatewayProperties.Provider primary = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(primary);
+        GatewayContext context = context(primary, "SEMANTIC_HIT");
+        context.semanticCacheStatus("HIT");
+
+        assertThat(costService.calculate(context, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.pricedProvider()).isEqualTo("deepseek");
+                    assertThat(cost.costUsd()).isZero();
+                    assertThat(cost.savedUsd()).isCloseTo(0.002, within(1.0e-12));
+                });
+
+        GatewayObservationSnapshot snapshot = new GatewayObservationFactory().snapshot(context, 200);
+        assertThat(costService.observe(snapshot, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.actualCostCalculated()).isFalse();
+                    assertThat(cost.savedCostCalculated()).isTrue();
+                    assertThat(cost.savedCostEstimated()).isTrue();
+                    assertThat(cost.costBasis()).isEqualTo(CostBasis.SEMANTIC_COUNTERFACTUAL);
+                    assertThat(cost.pricingProvider()).isEqualTo("deepseek");
+                    assertThat(cost.costUsd()).isZero();
+                    assertThat(cost.savedUsd()).isCloseTo(0.002, within(1.0e-12));
+                });
+    }
+
+    @Test
+    void semanticHitWithUsageInCachedBodyNeverCountsAsActualCost() {
+        GatewayProperties.Provider primary = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(primary);
+        GatewayContext context = context(primary, "SEMANTIC_HIT");
+        context.semanticCacheStatus("HIT");
+        context.providerBackedResponse(false);
+
+        GatewayObservationSnapshot snapshot = new GatewayObservationFactory().snapshot(context, 200);
+
+        assertThat(costService.observe(snapshot, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.actualCostCalculated()).isFalse();
+                    assertThat(cost.savedCostCalculated()).isTrue();
+                    assertThat(cost.costUsd()).isZero();
+                    assertThat(cost.savedUsd()).isCloseTo(0.002, within(1.0e-12));
+                });
+    }
+
+    @Test
+    void semanticMissRequiresProviderBackedResponseForActualCost() {
+        GatewayProperties.Provider primary = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(primary);
+        GatewayContext context = context(primary, "SEMANTIC_MISS");
+        context.semanticCacheStatus("MISS");
+        context.providerCallAttempted(true);
+
+        GatewayObservationSnapshot failureSnapshot = new GatewayObservationFactory().snapshot(context, 502);
+        assertThat(costService.observe(failureSnapshot, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.actualCostCalculated()).isFalse();
+                    assertThat(cost.savedCostCalculated()).isFalse();
+                    assertThat(cost.notCalculatedReason()).isEqualTo("PROVIDER_NOT_BACKED");
+                });
+
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+        GatewayObservationSnapshot successSnapshot = new GatewayObservationFactory().snapshot(context, 200);
+        assertThat(costService.observe(successSnapshot, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.actualCostCalculated()).isTrue();
+                    assertThat(cost.savedCostCalculated()).isFalse();
+                    assertThat(cost.costUsd()).isCloseTo(0.002, within(1.0e-12));
+                    assertThat(cost.savedUsd()).isZero();
+                });
+    }
+
+    @Test
+    void semanticBypassProviderSuccessCountsActualCost() {
+        GatewayProperties.Provider primary = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(primary);
+        GatewayContext context = context(primary, "SEMANTIC_BYPASS");
+        context.semanticCacheStatus("BYPASS");
+        context.semanticBypassReason("HIGH_TEMPERATURE");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+
+        GatewayObservationSnapshot snapshot = new GatewayObservationFactory().snapshot(context, 200);
+
+        assertThat(costService.observe(snapshot, responseBody(100, 50)))
+                .hasValueSatisfying(cost -> {
+                    assertThat(cost.actualCostCalculated()).isTrue();
+                    assertThat(cost.costUsd()).isCloseTo(0.002, within(1.0e-12));
+                    assertThat(cost.savedUsd()).isZero();
+                    assertThat(cost.costBasis()).isEqualTo(CostBasis.PROVIDER_USAGE);
                 });
     }
 

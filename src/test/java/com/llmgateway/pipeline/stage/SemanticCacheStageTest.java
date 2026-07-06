@@ -10,6 +10,7 @@ import com.llmgateway.pipeline.GatewayResponse;
 import com.llmgateway.semantic.SemanticBypassReason;
 import com.llmgateway.semantic.SemanticCache;
 import com.llmgateway.semantic.SemanticCacheLookup;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -61,6 +62,21 @@ class SemanticCacheStageTest {
     }
 
     @Test
+    void recordsSemanticLookupAndStoreResultsOnMissAndStoreSuccess() {
+        TestSemanticCache semanticCache = TestSemanticCache.miss();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(context.semanticLookupResult()).contains("MISS");
+        assertThat(context.semanticStoreResult()).contains("SUCCESS");
+    }
+
+    @Test
     void lookupErrorFailOpensWithoutSemanticStore() {
         TestSemanticCache semanticCache = TestSemanticCache.lookupError();
         SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
@@ -80,6 +96,21 @@ class SemanticCacheStageTest {
     }
 
     @Test
+    void recordsSemanticLookupErrorAsBypassResult() {
+        TestSemanticCache semanticCache = TestSemanticCache.lookupError();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(context.semanticLookupResult()).contains("ERROR");
+        assertThat(context.semanticStoreResult()).contains("SKIPPED");
+    }
+
+    @Test
     void storeErrorStillReturnsProviderResponse() {
         TestSemanticCache semanticCache = TestSemanticCache.storeError();
         SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
@@ -93,6 +124,70 @@ class SemanticCacheStageTest {
         assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_MISS");
         assertThat(providerCalls).hasValue(1);
         assertThat(semanticCache.storeCalls).hasValue(1);
+    }
+
+    @Test
+    void recordsSemanticStoreFailureWithoutChangingMissDecision() {
+        TestSemanticCache semanticCache = TestSemanticCache.storeError();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_MISS");
+        assertThat(context.semanticLookupResult()).contains("MISS");
+        assertThat(context.semanticStoreResult()).contains("FAILED");
+    }
+
+    @Test
+    void recordsSemanticLookupAndStoreDurationMetrics() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        TestSemanticCache semanticCache = TestSemanticCache.miss();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache, meterRegistry);
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(new AtomicInteger())))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.lookup.duration")
+                .tags("model", "deepseek-chat", "result", "miss")
+                .timer()
+                .count()).isEqualTo(1);
+        assertThat(meterRegistry.find("gateway.semantic.cache.store.duration")
+                .tags("model", "deepseek-chat", "result", "success")
+                .timer()
+                .count()).isEqualTo(1);
+    }
+
+    @Test
+    void recordsSemanticErrorAndBypassDurationMetrics() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        TestSemanticCache lookupError = TestSemanticCache.lookupError();
+        SemanticCacheStage lookupErrorStage = new SemanticCacheStage(lookupError, meterRegistry);
+
+        StepVerifier.create(lookupErrorStage.handle(context(), providerChain(new AtomicInteger())))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        TestSemanticCache bypass = TestSemanticCache.bypass(SemanticBypassReason.HIGH_TEMPERATURE);
+        SemanticCacheStage bypassStage = new SemanticCacheStage(bypass, meterRegistry);
+
+        StepVerifier.create(bypassStage.handle(context(), providerChain(new AtomicInteger())))
+                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.lookup.duration")
+                .tags("model", "deepseek-chat", "result", "error")
+                .timer()
+                .count()).isEqualTo(1);
+        assertThat(meterRegistry.find("gateway.semantic.cache.lookup.duration")
+                .tags("model", "deepseek-chat", "result", "bypass")
+                .timer()
+                .count()).isEqualTo(1);
     }
 
     @Test

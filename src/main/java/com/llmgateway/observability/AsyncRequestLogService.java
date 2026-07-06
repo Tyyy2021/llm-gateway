@@ -23,18 +23,31 @@ public class AsyncRequestLogService implements RequestLogService {
                 .onBackpressureDrop(dropped ->
                         log.warn("Dropped request log because async log sink is overloaded: requestId={}", dropped.requestId()))
                 .subscribe(requestLog -> log.info(
-                        "request_log requestId={} keyId={} tenant={} model={} provider={} cache={} status={} inputTokens={} outputTokens={} costUsd={} savedUsd={} latencyMs={}",
+                        "request_log requestId={} keyId={} tenant={} model={} provider={} cache={} semanticCache={} semanticReason={} servedBy={} providerAttempted={} providerBacked={} routedProvider={} actualProvider={} pricingProvider={} status={} inputTokens={} outputTokens={} costUsd={} savedUsd={} savedEstimated={} costBasis={} costNotCalculatedReason={} semanticLookup={} semanticStore={} latencyMs={}",
                         requestLog.requestId(),
                         requestLog.keyId(),
                         requestLog.tenant(),
                         requestLog.model(),
                         requestLog.provider(),
                         requestLog.cacheStatus(),
+                        requestLog.semanticCacheStatus(),
+                        requestLog.semanticBypassReason(),
+                        requestLog.servedBy(),
+                        requestLog.providerCallAttempted(),
+                        requestLog.providerBackedResponse(),
+                        requestLog.routedProvider(),
+                        requestLog.actualUpstreamProvider(),
+                        requestLog.pricingProvider(),
                         requestLog.status(),
                         requestLog.inputTokens(),
                         requestLog.outputTokens(),
                         requestLog.costUsd(),
                         requestLog.savedUsd(),
+                        requestLog.savedCostEstimated(),
+                        requestLog.costBasis(),
+                        requestLog.costNotCalculatedReason(),
+                        requestLog.semanticLookupResult(),
+                        requestLog.semanticStoreResult(),
                         requestLog.latencyMillis()));
     }
 

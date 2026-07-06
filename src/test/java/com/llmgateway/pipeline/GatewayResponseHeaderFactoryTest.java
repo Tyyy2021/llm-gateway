@@ -17,6 +17,8 @@ class GatewayResponseHeaderFactoryTest {
         context.cacheStatus("MISS");
         context.apiKey(new ApiKeyInfo("dev-key", "local-dev", 5, 10));
         context.upstreamProvider("deepseek");
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
 
         HttpHeaders headers = headerFactory.create(context, true);
 
@@ -24,6 +26,7 @@ class GatewayResponseHeaderFactoryTest {
         assertThat(headers.getFirst("x-gateway-cache")).isEqualTo("MISS");
         assertThat(headers.getFirst("x-gateway-key-id")).isEqualTo("dev-key");
         assertThat(headers.getFirst("x-gateway-provider")).isEqualTo("deepseek");
+        assertThat(headers.getFirst("x-gateway-served-by")).isEqualTo("provider");
     }
 
     @Test
@@ -35,6 +38,65 @@ class GatewayResponseHeaderFactoryTest {
 
         assertThat(headers.containsKey("x-gateway-provider")).isFalse();
         assertThat(headers.getFirst("x-gateway-request-id")).isEqualTo(context.requestId());
+    }
+
+    @Test
+    void semanticHitHeadersDoNotExposeProvider() {
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_HIT");
+        context.semanticCacheStatus("HIT");
+        context.upstreamProvider("deepseek");
+        context.providerBackedResponse(false);
+
+        HttpHeaders headers = headerFactory.create(context, true);
+
+        assertThat(headers.getFirst("x-gateway-cache")).isEqualTo("SEMANTIC_HIT");
+        assertThat(headers.getFirst("x-gateway-served-by")).isEqualTo("cache");
+        assertThat(headers.getFirst("x-gateway-semantic-cache")).isEqualTo("HIT");
+        assertThat(headers.getFirst("x-gateway-provider")).isNull();
+    }
+
+    @Test
+    void semanticMissProviderHeadersExposeActualProviderOnlyWhenProviderBacked() {
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_MISS");
+        context.semanticCacheStatus("MISS");
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+
+        HttpHeaders headers = headerFactory.create(context, true);
+
+        assertThat(headers.getFirst("x-gateway-cache")).isEqualTo("SEMANTIC_MISS");
+        assertThat(headers.getFirst("x-gateway-served-by")).isEqualTo("provider");
+        assertThat(headers.getFirst("x-gateway-semantic-cache")).isEqualTo("MISS");
+        assertThat(headers.getFirst("x-gateway-provider")).isEqualTo("deepseek");
+    }
+
+    @Test
+    void semanticBypassHeadersExposeSafeReason() {
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_BYPASS");
+        context.semanticCacheStatus("BYPASS");
+        context.semanticBypassReason("HIGH_TEMPERATURE");
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+
+        HttpHeaders headers = headerFactory.create(context, true);
+
+        assertThat(headers.getFirst("x-gateway-semantic-cache")).isEqualTo("BYPASS");
+        assertThat(headers.getFirst("x-gateway-semantic-bypass-reason")).isEqualTo("HIGH_TEMPERATURE");
+    }
+
+    @Test
+    void internalSemanticReasonIsSanitizedInHeaders() {
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_BYPASS");
+        context.semanticCacheStatus("BYPASS");
+        context.semanticBypassReason("PINECONE_TIMEOUT_http://internal");
+
+        HttpHeaders headers = headerFactory.create(context, true);
+
+        assertThat(headers.getFirst("x-gateway-semantic-bypass-reason")).isEqualTo("INTERNAL_ERROR");
     }
 
     private GatewayContext context() {

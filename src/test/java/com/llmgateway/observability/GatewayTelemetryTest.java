@@ -37,6 +37,9 @@ class GatewayTelemetryTest {
         context.apiKey(new ApiKeyInfo("dev-key", "local-dev", 5, 10));
         context.routingDecision(decision("deepseek"));
         context.upstreamProvider("deepseek");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
 
         telemetry.recordNonStream(context, 200, null);
 
@@ -68,6 +71,9 @@ class GatewayTelemetryTest {
         context.cacheStatus("MISS");
         context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
         context.upstreamProvider("deepseek");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
 
         telemetry.recordNonStream(context, GatewayResponse.ok(responseBody(100, 50)), null);
 
@@ -104,7 +110,12 @@ class GatewayTelemetryTest {
         telemetry.recordNonStream(context, GatewayResponse.ok(responseBody(100, 50)), null);
 
         assertThat(meterRegistry.find("gateway.cost.saved.usd")
-                .tags("model", "deepseek-chat", "provider", "deepseek", "cache", "HIT")
+                .tags(
+                        "model", "deepseek-chat",
+                        "provider", "cache",
+                        "pricing_provider", "deepseek",
+                        "cache", "HIT",
+                        "basis", "EXACT_CACHED_USAGE")
                 .counter()
                 .count()).isCloseTo(0.002, within(1.0e-12));
         assertThat(meterRegistry.find("gateway.cost.usd")
@@ -134,7 +145,12 @@ class GatewayTelemetryTest {
                 .counter()
                 .count()).isEqualTo(1);
         assertThat(meterRegistry.find("gateway.cost.saved.usd")
-                .tags("model", "deepseek-chat", "provider", "deepseek", "cache", "COALESCED")
+                .tags(
+                        "model", "deepseek-chat",
+                        "provider", "cache",
+                        "pricing_provider", "deepseek",
+                        "cache", "COALESCED",
+                        "basis", "COALESCED_LEADER_USAGE")
                 .counter()
                 .count()).isCloseTo(0.002, within(1.0e-12));
         assertThat(requestLogService.logs).singleElement()
@@ -144,6 +160,202 @@ class GatewayTelemetryTest {
                     assertThat(log.costUsd()).isZero();
                     assertThat(log.savedUsd()).isCloseTo(0.002, within(1.0e-12));
                 });
+    }
+
+    @Test
+    void recordsSemanticHitDecisionSavedCostAndRequestLogContract() {
+        GatewayProperties.Provider provider = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(provider);
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_HIT");
+        context.semanticCacheStatus("HIT");
+        context.semanticLookupResult("HIT");
+        context.semanticStoreResult("SKIPPED");
+        context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
+
+        telemetry.recordNonStream(context, GatewayResponse.ok(responseBody(100, 50)), null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.decisions")
+                .tags("model", "deepseek-chat", "decision", "hit", "reason", "none")
+                .counter()
+                .count()).isEqualTo(1);
+        assertThat(meterRegistry.find("gateway.cost.saved.usd")
+                .tags(
+                        "model", "deepseek-chat",
+                        "provider", "cache",
+                        "pricing_provider", "deepseek",
+                        "cache", "SEMANTIC_HIT",
+                        "basis", "SEMANTIC_COUNTERFACTUAL")
+                .counter()
+                .count()).isCloseTo(0.002, within(1.0e-12));
+        assertThat(meterRegistry.find("gateway.cost.usd")
+                .tags("model", "deepseek-chat", "provider", "cache", "cache", "SEMANTIC_HIT")
+                .counter()).isNull();
+        assertThat(requestLogService.logs).singleElement()
+                .satisfies(log -> {
+                    assertThat(log.provider()).isEqualTo("cache");
+                    assertThat(log.cacheStatus()).isEqualTo("SEMANTIC_HIT");
+                    assertThat(log.semanticCacheStatus()).isEqualTo("HIT");
+                    assertThat(log.servedBy()).isEqualTo("CACHE");
+                    assertThat(log.providerCallAttempted()).isFalse();
+                    assertThat(log.providerBackedResponse()).isFalse();
+                    assertThat(log.pricingProvider()).isEqualTo("deepseek");
+                    assertThat(log.savedCostEstimated()).isTrue();
+                    assertThat(log.costBasis()).isEqualTo("SEMANTIC_COUNTERFACTUAL");
+                    assertThat(log.costUsd()).isZero();
+                    assertThat(log.savedUsd()).isCloseTo(0.002, within(1.0e-12));
+                });
+    }
+
+    @Test
+    void recordsSemanticMissDecisionAndActualCostForProviderBackedResponse() {
+        GatewayProperties.Provider provider = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(provider);
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_MISS");
+        context.semanticCacheStatus("MISS");
+        context.semanticLookupResult("MISS");
+        context.semanticStoreResult("SUCCESS");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+        context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
+
+        telemetry.recordNonStream(context, GatewayResponse.ok(responseBody(100, 50)), null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.decisions")
+                .tags("model", "deepseek-chat", "decision", "miss", "reason", "none")
+                .counter()
+                .count()).isEqualTo(1);
+        assertThat(meterRegistry.find("gateway.cost.usd")
+                .tags(
+                        "model", "deepseek-chat",
+                        "provider", "deepseek",
+                        "pricing_provider", "deepseek",
+                        "cache", "SEMANTIC_MISS",
+                        "basis", "PROVIDER_USAGE")
+                .counter()
+                .count()).isCloseTo(0.002, within(1.0e-12));
+        assertThat(requestLogService.logs).singleElement()
+                .satisfies(log -> {
+                    assertThat(log.provider()).isEqualTo("deepseek");
+                    assertThat(log.semanticCacheStatus()).isEqualTo("MISS");
+                    assertThat(log.servedBy()).isEqualTo("PROVIDER");
+                    assertThat(log.providerCallAttempted()).isTrue();
+                    assertThat(log.providerBackedResponse()).isTrue();
+                    assertThat(log.actualUpstreamProvider()).isEqualTo("deepseek");
+                    assertThat(log.costUsd()).isCloseTo(0.002, within(1.0e-12));
+                    assertThat(log.savedUsd()).isZero();
+                });
+    }
+
+    @Test
+    void recordsSemanticMissProviderFailureWithoutActualCost() {
+        GatewayProperties.Provider provider = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(provider);
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_MISS");
+        context.semanticCacheStatus("MISS");
+        context.semanticLookupResult("MISS");
+        context.semanticStoreResult("SKIPPED");
+        context.providerCallAttempted(true);
+        context.upstreamProvider("deepseek");
+        context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
+
+        telemetry.recordNonStream(context, 502, null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.decisions")
+                .tags("model", "deepseek-chat", "decision", "miss", "reason", "none")
+                .counter()
+                .count()).isEqualTo(1);
+        assertThat(meterRegistry.find("gateway.cost.usd")
+                .tags("model", "deepseek-chat", "provider", "deepseek", "cache", "SEMANTIC_MISS")
+                .counter()).isNull();
+        assertThat(requestLogService.logs).singleElement()
+                .satisfies(log -> {
+                    assertThat(log.provider()).isEqualTo("deepseek");
+                    assertThat(log.semanticCacheStatus()).isEqualTo("MISS");
+                    assertThat(log.servedBy()).isEqualTo("ERROR");
+                    assertThat(log.providerCallAttempted()).isTrue();
+                    assertThat(log.providerBackedResponse()).isFalse();
+                    assertThat(log.actualUpstreamProvider()).isNull();
+                    assertThat(log.costUsd()).isZero();
+                    assertThat(log.savedUsd()).isZero();
+                    assertThat(log.costNotCalculatedReason()).isEqualTo("PROVIDER_FAILURE");
+                });
+    }
+
+    @Test
+    void recordsSemanticBypassDecisionReasonAndNoSemanticMetricForExactHit() {
+        GatewayProperties.Provider provider = pricedProvider("deepseek", 0.01, 0.02);
+        properties.getProviders().clear();
+        properties.getProviders().add(provider);
+        GatewayContext context = context();
+        context.cacheStatus("SEMANTIC_BYPASS");
+        context.semanticCacheStatus("BYPASS");
+        context.semanticBypassReason("HIGH_TEMPERATURE");
+        context.semanticLookupResult("BYPASS");
+        context.semanticStoreResult("SKIPPED");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
+        context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
+
+        telemetry.recordNonStream(context, GatewayResponse.ok(responseBody(100, 50)), null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.decisions")
+                .tags("model", "deepseek-chat", "decision", "bypass", "reason", "HIGH_TEMPERATURE")
+                .counter()
+                .count()).isEqualTo(1);
+        assertThat(requestLogService.logs).singleElement()
+                .satisfies(log -> {
+                    assertThat(log.semanticCacheStatus()).isEqualTo("BYPASS");
+                    assertThat(log.semanticBypassReason()).isEqualTo("HIGH_TEMPERATURE");
+                    assertThat(log.semanticLookupResult()).isEqualTo("BYPASS");
+                    assertThat(log.semanticStoreResult()).isEqualTo("SKIPPED");
+                });
+
+        GatewayContext exactHit = context();
+        exactHit.cacheStatus("HIT");
+        exactHit.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
+        telemetry.recordNonStream(exactHit, GatewayResponse.ok(responseBody(100, 50)), null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.decisions")
+                .tags("model", "deepseek-chat", "decision", "none", "reason", "none")
+                .counter()).isNull();
+    }
+
+    @Test
+    void recordsSemanticLookupAndStoreErrorsSeparately() {
+        GatewayContext lookupError = context();
+        lookupError.cacheStatus("SEMANTIC_BYPASS");
+        lookupError.semanticCacheStatus("BYPASS");
+        lookupError.semanticBypassReason("LOOKUP_ERROR");
+        lookupError.semanticLookupResult("ERROR");
+        lookupError.semanticStoreResult("SKIPPED");
+
+        telemetry.recordNonStream(lookupError, 200, null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.errors")
+                .tags("model", "deepseek-chat", "operation", "lookup")
+                .counter()
+                .count()).isEqualTo(1);
+
+        GatewayContext storeError = context();
+        storeError.cacheStatus("SEMANTIC_MISS");
+        storeError.semanticCacheStatus("MISS");
+        storeError.semanticLookupResult("MISS");
+        storeError.semanticStoreResult("FAILED");
+
+        telemetry.recordNonStream(storeError, 200, null);
+
+        assertThat(meterRegistry.find("gateway.semantic.cache.errors")
+                .tags("model", "deepseek-chat", "operation", "store")
+                .counter()
+                .count()).isEqualTo(1);
     }
 
     @Test
@@ -185,6 +397,9 @@ class GatewayTelemetryTest {
         GatewayContext context = context();
         context.routingDecision(new RoutingDecision(provider, List.of(), "model-alias"));
         context.upstreamProvider("deepseek");
+        context.providerCallAttempted(true);
+        context.providerBackedResponse(true);
+        context.actualUpstreamProvider("deepseek");
 
         Flux<ServerSentEvent<String>> stream = telemetry.instrumentStream(
                 context,

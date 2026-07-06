@@ -68,6 +68,7 @@ public class DefaultResilientCaller implements ResilientCaller {
 
     private Mono<Object> callCandidate(GatewayContext context, List<GatewayProperties.Provider> candidates, int index) {
         GatewayProperties.Provider provider = candidates.get(index);
+        context.providerCallAttempted(true);
         context.upstreamProvider(provider.getName());
         boolean fallback = index > 0;
 
@@ -93,6 +94,7 @@ public class DefaultResilientCaller implements ResilientCaller {
                 // The circuit breaker is intentionally outside retry: one gateway request is one health sample.
                 // Retry absorbs transient provider jitter without multiplying breaker failure counts per attempt.
                 .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
+                .doOnNext(response -> context.actualUpstreamProvider(provider.getName()))
                 .doOnSuccess(response -> recordProviderCall(context, provider, fallback, "success"))
                 .doOnError(error -> recordProviderCall(context, provider, fallback, "error"));
     }
@@ -102,6 +104,7 @@ public class DefaultResilientCaller implements ResilientCaller {
             List<GatewayProperties.Provider> candidates,
             int index) {
         GatewayProperties.Provider provider = candidates.get(index);
+        context.providerCallAttempted(true);
         context.upstreamProvider(provider.getName());
         boolean fallback = index > 0;
 
@@ -125,6 +128,10 @@ public class DefaultResilientCaller implements ResilientCaller {
         return implementation.chatStream(context.request(), provider)
                 .timeout(properties.getResilience().getTimeout())
                 .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
+                .doOnNext(event -> {
+                    context.actualUpstreamProvider(provider.getName());
+                    context.providerBackedResponse(true);
+                })
                 .doOnComplete(() -> recordProviderStreamCall(context, provider, fallback, "success"))
                 .doOnCancel(() -> recordProviderStreamCall(context, provider, fallback, "cancel"))
                 .doOnError(error -> recordProviderStreamCall(context, provider, fallback, "error"));

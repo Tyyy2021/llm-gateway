@@ -19,6 +19,41 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DefaultResilientCallerTest {
 
     @Test
+    void marksProviderAttemptedAndActualUpstreamOnlyOnSuccessfulResponse() {
+        GatewayProperties properties = properties(Duration.ofSeconds(1), 1);
+        GatewayProperties.Provider primary = provider("deepseek", "success");
+        properties.getProviders().add(primary);
+        GatewayContext context = contextWithRoute(primary, List.of());
+        DefaultResilientCaller caller = caller(properties);
+
+        StepVerifier.create(caller.call(context))
+                .expectNextMatches(response -> response.toString().contains("deepseek-ok"))
+                .verifyComplete();
+
+        assertThat(context.providerCallAttempted()).isTrue();
+        assertThat(context.upstreamProvider()).contains("deepseek");
+        assertThat(context.actualUpstreamProvider()).contains("deepseek");
+    }
+
+    @Test
+    void marksAttemptedButNotActualUpstreamWhenProviderFails() {
+        GatewayProperties properties = properties(Duration.ofSeconds(1), 1);
+        GatewayProperties.Provider primary = provider("broken", "fail-400");
+        properties.getProviders().add(primary);
+        GatewayContext context = contextWithRoute(primary, List.of());
+        DefaultResilientCaller caller = caller(properties);
+
+        StepVerifier.create(caller.call(context))
+                .expectErrorMatches(error -> error instanceof ProviderException providerException
+                        && providerException.statusCode() == 400)
+                .verify();
+
+        assertThat(context.providerCallAttempted()).isTrue();
+        assertThat(context.upstreamProvider()).contains("broken");
+        assertThat(context.actualUpstreamProvider()).isEmpty();
+    }
+
+    @Test
     void fallsBackWhenPrimaryReturns5xx() {
         GatewayProperties properties = properties(Duration.ofSeconds(1), 1);
         GatewayProperties.Provider broken = provider("broken", "fail-500");
@@ -106,6 +141,10 @@ class DefaultResilientCallerTest {
                         && context.upstreamProvider().orElseThrow().equals("backup"))
                 .expectNext("[DONE]")
                 .verifyComplete();
+
+        assertThat(context.providerCallAttempted()).isTrue();
+        assertThat(context.actualUpstreamProvider()).contains("backup");
+        assertThat(context.providerBackedResponse()).isTrue();
     }
 
     @Test
