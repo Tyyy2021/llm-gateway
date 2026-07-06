@@ -378,12 +378,23 @@ public class GatewayProperties {
         @Valid
         private Exact exact = new Exact();
 
+        @Valid
+        private Semantic semantic = new Semantic();
+
         public Exact getExact() {
             return exact;
         }
 
         public void setExact(Exact exact) {
             this.exact = exact;
+        }
+
+        public Semantic getSemantic() {
+            return semantic;
+        }
+
+        public void setSemantic(Semantic semantic) {
+            this.semantic = semantic;
         }
     }
 
@@ -446,6 +457,164 @@ public class GatewayProperties {
 
         public void setKeyPrefix(String keyPrefix) {
             this.keyPrefix = keyPrefix;
+        }
+    }
+
+    public static class Semantic {
+        private boolean enabled = false;
+
+        private Duration ttl = Duration.ofMinutes(30);
+
+        private double threshold = 0.95;
+
+        private int topK = 3;
+
+        private int maxEntriesPerNamespace = 10_000;
+
+        private String namespaceScope = "tenant";
+
+        private double onlyWhenTemperatureBelow = 0.3;
+
+        private double onlyWhenTopPBelow = 0.3;
+
+        private boolean allowMissingTemperature = false;
+
+        @Valid
+        private SemanticEmbedding embedding = new SemanticEmbedding();
+
+        @Valid
+        private SemanticVectorStore vectorStore = new SemanticVectorStore();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public Duration getTtl() {
+            return ttl;
+        }
+
+        public void setTtl(Duration ttl) {
+            this.ttl = ttl;
+        }
+
+        public double getThreshold() {
+            return threshold;
+        }
+
+        public void setThreshold(double threshold) {
+            this.threshold = threshold;
+        }
+
+        public int getTopK() {
+            return topK;
+        }
+
+        public void setTopK(int topK) {
+            this.topK = topK;
+        }
+
+        public int getMaxEntriesPerNamespace() {
+            return maxEntriesPerNamespace;
+        }
+
+        public void setMaxEntriesPerNamespace(int maxEntriesPerNamespace) {
+            this.maxEntriesPerNamespace = maxEntriesPerNamespace;
+        }
+
+        public String getNamespaceScope() {
+            return namespaceScope;
+        }
+
+        public void setNamespaceScope(String namespaceScope) {
+            this.namespaceScope = namespaceScope;
+        }
+
+        public double getOnlyWhenTemperatureBelow() {
+            return onlyWhenTemperatureBelow;
+        }
+
+        public void setOnlyWhenTemperatureBelow(double onlyWhenTemperatureBelow) {
+            this.onlyWhenTemperatureBelow = onlyWhenTemperatureBelow;
+        }
+
+        public double getOnlyWhenTopPBelow() {
+            return onlyWhenTopPBelow;
+        }
+
+        public void setOnlyWhenTopPBelow(double onlyWhenTopPBelow) {
+            this.onlyWhenTopPBelow = onlyWhenTopPBelow;
+        }
+
+        public boolean isAllowMissingTemperature() {
+            return allowMissingTemperature;
+        }
+
+        public void setAllowMissingTemperature(boolean allowMissingTemperature) {
+            this.allowMissingTemperature = allowMissingTemperature;
+        }
+
+        public SemanticEmbedding getEmbedding() {
+            return embedding;
+        }
+
+        public void setEmbedding(SemanticEmbedding embedding) {
+            this.embedding = embedding;
+        }
+
+        public SemanticVectorStore getVectorStore() {
+            return vectorStore;
+        }
+
+        public void setVectorStore(SemanticVectorStore vectorStore) {
+            this.vectorStore = vectorStore;
+        }
+    }
+
+    public static class SemanticEmbedding {
+        private String type = "local-lexical";
+
+        private String model = "local-lexical-v1";
+
+        private Duration timeout = Duration.ofMillis(300);
+
+        public String getType() {
+            return type;
+        }
+
+        public void setType(String type) {
+            this.type = type;
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+            this.model = model;
+        }
+
+        public Duration getTimeout() {
+            return timeout;
+        }
+
+        public void setTimeout(Duration timeout) {
+            this.timeout = timeout;
+        }
+    }
+
+    public static class SemanticVectorStore {
+        private String type = "in-memory";
+
+        public String getType() {
+            return type;
+        }
+
+        public void setType(String type) {
+            this.type = type;
         }
     }
 
