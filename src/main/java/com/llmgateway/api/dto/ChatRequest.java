@@ -26,6 +26,11 @@ public class ChatRequest {
 
     private Double temperature;
 
+    @JsonProperty("top_p")
+    private Double topP;
+
+    private Integer n;
+
     @JsonProperty("max_tokens")
     private Integer maxTokens;
 
@@ -73,6 +78,22 @@ public class ChatRequest {
 
     public void setTemperature(Double temperature) {
         this.temperature = temperature;
+    }
+
+    public Double getTopP() {
+        return topP;
+    }
+
+    public void setTopP(Double topP) {
+        this.topP = topP;
+    }
+
+    public Integer getN() {
+        return n;
+    }
+
+    public void setN(Integer n) {
+        this.n = n;
     }
 
     public Integer getMaxTokens() {

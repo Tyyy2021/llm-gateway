@@ -29,11 +29,14 @@ gateway:
       enabled: true
       ttl: 30m
       only-when-temperature-below: 0.3
+      only-when-top-p-below: 0.3
       allow-missing-temperature: false
       key-prefix: cache:exact
   routing:
-    # model-alias keeps provider order stable; weighted enables smooth weighted primary selection.
+    # model-alias keeps provider order stable; weighted enables smooth weighted primary selection;
+    # cost-aware chooses the lowest estimated provider/model cost.
     strategy: model-alias
+    default-output-tokens: 1024
   resilience:
     timeout: 15s
     retry:
@@ -63,6 +66,26 @@ gateway:
       models:
         - deepseek-chat
         - deepseek-reasoner
+      pricing:
+        deepseek-chat:
+          input-per-1k: 0.0002
+          output-per-1k: 0.0008
+        deepseek-reasoner:
+          input-per-1k: 0.00055
+          output-per-1k: 0.00219
+    # Optional real OpenAI-compatible backup. Enable in a private profile or local config when keys are available.
+    # - name: openai-compatible-backup
+    #   type: openai-compatible
+    #   enabled: false
+    #   base-url: ${OPENAI_COMPATIBLE_BASE_URL:https://api.openai.com}
+    #   api-key: ${OPENAI_COMPATIBLE_API_KEY:}
+    #   weight: 50
+    #   models:
+    #     - deepseek-chat
+    #   pricing:
+    #     deepseek-chat:
+    #       input-per-1k: 0.0005
+    #       output-per-1k: 0.0015
   http-client:
     response-timeout: 60s
 

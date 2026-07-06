@@ -5,7 +5,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 
@@ -114,6 +116,9 @@ public class GatewayProperties {
 
         private List<String> models = new ArrayList<>();
 
+        @Valid
+        private Map<String, Pricing> pricing = new LinkedHashMap<>();
+
         private int weight = 100;
 
         private String mockBehavior = "success";
@@ -170,6 +175,14 @@ public class GatewayProperties {
             this.models = models;
         }
 
+        public Map<String, Pricing> getPricing() {
+            return pricing;
+        }
+
+        public void setPricing(Map<String, Pricing> pricing) {
+            this.pricing = pricing;
+        }
+
         public int getWeight() {
             return weight;
         }
@@ -200,6 +213,32 @@ public class GatewayProperties {
 
         public void setMockDelay(Duration mockDelay) {
             this.mockDelay = mockDelay;
+        }
+    }
+
+    public static class Pricing {
+        private Double inputPer1k;
+
+        private Double outputPer1k;
+
+        public Double getInputPer1k() {
+            return inputPer1k;
+        }
+
+        public void setInputPer1k(Double inputPer1k) {
+            this.inputPer1k = inputPer1k;
+        }
+
+        public Double getOutputPer1k() {
+            return outputPer1k;
+        }
+
+        public void setOutputPer1k(Double outputPer1k) {
+            this.outputPer1k = outputPer1k;
+        }
+
+        public boolean complete() {
+            return inputPer1k != null && outputPer1k != null;
         }
     }
 
@@ -355,6 +394,8 @@ public class GatewayProperties {
 
         private double onlyWhenTemperatureBelow = 0.3;
 
+        private double onlyWhenTopPBelow = 0.3;
+
         private boolean allowMissingTemperature = false;
 
         private String keyPrefix = "cache:exact";
@@ -383,6 +424,14 @@ public class GatewayProperties {
             this.onlyWhenTemperatureBelow = onlyWhenTemperatureBelow;
         }
 
+        public double getOnlyWhenTopPBelow() {
+            return onlyWhenTopPBelow;
+        }
+
+        public void setOnlyWhenTopPBelow(double onlyWhenTopPBelow) {
+            this.onlyWhenTopPBelow = onlyWhenTopPBelow;
+        }
+
         public boolean isAllowMissingTemperature() {
             return allowMissingTemperature;
         }
@@ -403,12 +452,22 @@ public class GatewayProperties {
     public static class Routing {
         private String strategy = "model-alias";
 
+        private int defaultOutputTokens = 1024;
+
         public String getStrategy() {
             return strategy;
         }
 
         public void setStrategy(String strategy) {
             this.strategy = strategy;
+        }
+
+        public int getDefaultOutputTokens() {
+            return defaultOutputTokens;
+        }
+
+        public void setDefaultOutputTokens(int defaultOutputTokens) {
+            this.defaultOutputTokens = defaultOutputTokens;
         }
     }
 

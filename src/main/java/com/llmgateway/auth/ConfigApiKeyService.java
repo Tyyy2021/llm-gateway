@@ -5,7 +5,10 @@ import com.llmgateway.config.GatewayProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Locale;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -15,9 +18,19 @@ import reactor.core.publisher.Mono;
 public class ConfigApiKeyService implements ApiKeyService {
 
     private final GatewayProperties properties;
+    private final Map<String, ApiKeyInfo> apiKeysByHash;
 
     public ConfigApiKeyService(GatewayProperties properties) {
         this.properties = properties;
+        this.apiKeysByHash = properties.getAuth().getApiKeys().stream()
+                .filter(GatewayProperties.ApiKey::isEnabled)
+                .collect(Collectors.toUnmodifiableMap(
+                        key -> normalizeHex(key.getKeyHash()),
+                        key -> new ApiKeyInfo(
+                                key.getId(),
+                                key.getTenant(),
+                                key.getRateQps(),
+                                key.getBurst())));
     }
 
     @Override
@@ -30,16 +43,11 @@ public class ConfigApiKeyService implements ApiKeyService {
         }
 
         String tokenHash = sha256Hex(bearerToken);
-        return properties.getAuth().getApiKeys().stream()
-                .filter(GatewayProperties.ApiKey::isEnabled)
-                .filter(key -> constantTimeEquals(normalizeHex(key.getKeyHash()), tokenHash))
-                .findFirst()
-                .map(key -> Mono.just(new ApiKeyInfo(
-                        key.getId(),
-                        key.getTenant(),
-                        key.getRateQps(),
-                        key.getBurst())))
-                .orElseGet(() -> Mono.error(unauthorized("Invalid bearer token")));
+        ApiKeyInfo apiKey = apiKeysByHash.get(tokenHash);
+        if (apiKey == null) {
+            return Mono.error(unauthorized("Invalid bearer token"));
+        }
+        return Mono.just(apiKey);
     }
 
     private static GatewayException unauthorized(String message) {
@@ -50,11 +58,7 @@ public class ConfigApiKeyService implements ApiKeyService {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(hash.length * 2);
-            for (byte b : hash) {
-                hex.append("%02x".formatted(b));
-            }
-            return hex.toString();
+            return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 is not available", ex);
         }
@@ -62,11 +66,5 @@ public class ConfigApiKeyService implements ApiKeyService {
 
     private static String normalizeHex(String value) {
         return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean constantTimeEquals(String left, String right) {
-        return MessageDigest.isEqual(
-                left.getBytes(StandardCharsets.UTF_8),
-                right.getBytes(StandardCharsets.UTF_8));
     }
 }

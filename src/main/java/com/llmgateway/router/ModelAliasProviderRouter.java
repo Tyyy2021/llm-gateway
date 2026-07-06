@@ -47,6 +47,7 @@ public class ModelAliasProviderRouter implements ProviderRouter {
         String strategy = properties.getRouting().getStrategy();
         RoutingDecision decision = switch (strategy) {
             case "weighted" -> weightedDecision(request, candidates, strategy);
+            case "cost-aware" -> costAwareDecision(request, candidates, strategy);
             case "model-alias" -> firstMatchDecision(candidates, strategy);
             default -> throw new GatewayException(
                     HttpStatus.BAD_REQUEST,
@@ -69,6 +70,18 @@ public class ModelAliasProviderRouter implements ProviderRouter {
                 .skip(1)
                 .toList();
         return new RoutingDecision(primary, fallbacks, strategy);
+    }
+
+    private RoutingDecision costAwareDecision(
+            ChatRequest request,
+            List<GatewayProperties.Provider> candidates,
+            String strategy) {
+        List<GatewayProperties.Provider> ranked = candidates.stream()
+                .map(provider -> new CostedProvider(provider, estimatedCostUsd(request, provider)))
+                .sorted(Comparator.comparingDouble(CostedProvider::estimatedCostUsd))
+                .map(CostedProvider::provider)
+                .toList();
+        return new RoutingDecision(ranked.getFirst(), ranked.stream().skip(1).toList(), strategy);
     }
 
     private RoutingDecision weightedDecision(
@@ -101,6 +114,32 @@ public class ModelAliasProviderRouter implements ProviderRouter {
         return state.select(candidates);
     }
 
+    private double estimatedCostUsd(ChatRequest request, GatewayProperties.Provider provider) {
+        GatewayProperties.Pricing pricing = provider.getPricing().get(request.getModel());
+        if (pricing == null || !pricing.complete()) {
+            return Double.POSITIVE_INFINITY;
+        }
+
+        int inputTokens = estimateInputTokens(request);
+        int outputTokens = estimateOutputTokens(request);
+        return (inputTokens / 1000.0 * pricing.getInputPer1k())
+                + (outputTokens / 1000.0 * pricing.getOutputPer1k());
+    }
+
+    private int estimateInputTokens(ChatRequest request) {
+        int characters = request.getMessages().stream()
+                .mapToInt(message -> String.valueOf(message.getContent()).length())
+                .sum();
+        return Math.max(1, (int) Math.ceil(characters / 4.0));
+    }
+
+    private int estimateOutputTokens(ChatRequest request) {
+        if (request.getMaxTokens() != null && request.getMaxTokens() > 0) {
+            return request.getMaxTokens();
+        }
+        return Math.max(1, properties.getRouting().getDefaultOutputTokens());
+    }
+
     private static final class SmoothWeightState {
         private final Map<String, Integer> currentWeights = new ConcurrentHashMap<>();
 
@@ -130,5 +169,8 @@ public class ModelAliasProviderRouter implements ProviderRouter {
                     (ignored, currentWeight) -> currentWeight - totalWeight);
             return selected;
         }
+    }
+
+    private record CostedProvider(GatewayProperties.Provider provider, double estimatedCostUsd) {
     }
 }

@@ -9,6 +9,14 @@ local rate = tonumber(ARGV[1])
 local burst = tonumber(ARGV[2])
 local permits = tonumber(ARGV[3])
 
+if rate == nil or burst == nil or permits == nil or rate <= 0 or burst <= 0 or permits <= 0 then
+  return {0, -1, 0}
+end
+
+if permits > burst then
+  return {0, -1, burst}
+end
+
 local bucket = redis.call('HMGET', KEYS[1], 'tokens', 'ts')
 local tokens = tonumber(bucket[1])
 local lastRefillMicros = tonumber(bucket[2])

@@ -1,11 +1,14 @@
 package com.llmgateway.router;
 
 import com.llmgateway.api.dto.ChatRequest;
+import com.llmgateway.api.dto.ChatMessage;
 import com.llmgateway.common.GatewayException;
 import com.llmgateway.config.GatewayProperties;
 import com.llmgateway.provider.ProviderRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
@@ -93,6 +96,62 @@ class ModelAliasProviderRouterTest {
                 .verifyComplete();
     }
 
+    @Test
+    void costAwareStrategyChoosesLowestEstimatedCost() {
+        GatewayProperties properties = properties();
+        properties.getRouting().setStrategy("cost-aware");
+        properties.getRouting().setDefaultOutputTokens(1000);
+        GatewayProperties.Provider premium = properties.getProviders().get(0);
+        GatewayProperties.Provider cheap = properties.getProviders().get(1);
+        premium.setPricing(Map.of("deepseek-chat", pricing(0.0001, 0.0020)));
+        cheap.setPricing(Map.of("deepseek-chat", pricing(0.0004, 0.0006)));
+        ModelAliasProviderRouter router = new ModelAliasProviderRouter(
+                properties,
+                new ProviderRegistry(properties, List.of()),
+                new SimpleMeterRegistry());
+
+        ChatRequest request = request("deepseek-chat");
+        request.setMaxTokens(1000);
+
+        StepVerifier.create(router.route(request))
+                .expectNextMatches(decision -> decision.primary().getName().equals("backup")
+                        && decision.fallbacks().getFirst().getName().equals("deepseek"))
+                .verifyComplete();
+    }
+
+    @Test
+    void costAwareStrategyKeepsUnpricedProvidersAsFallbacks() {
+        GatewayProperties properties = properties();
+        properties.getRouting().setStrategy("cost-aware");
+        properties.getProviders().get(0).setPricing(Map.of("deepseek-chat", pricing(0.0002, 0.0008)));
+        ModelAliasProviderRouter router = new ModelAliasProviderRouter(
+                properties,
+                new ProviderRegistry(properties, List.of()),
+                new SimpleMeterRegistry());
+
+        StepVerifier.create(router.route(request("deepseek-chat")))
+                .expectNextMatches(decision -> decision.primary().getName().equals("deepseek")
+                        && decision.fallbacks().getFirst().getName().equals("backup"))
+                .verifyComplete();
+    }
+
+    @Test
+    void costAwareStrategyPreservesConfiguredOrderForEqualCosts() {
+        GatewayProperties properties = properties();
+        properties.getRouting().setStrategy("cost-aware");
+        properties.getProviders().get(0).setPricing(Map.of("deepseek-chat", pricing(0.0002, 0.0008)));
+        properties.getProviders().get(1).setPricing(Map.of("deepseek-chat", pricing(0.0002, 0.0008)));
+        ModelAliasProviderRouter router = new ModelAliasProviderRouter(
+                properties,
+                new ProviderRegistry(properties, List.of()),
+                new SimpleMeterRegistry());
+
+        StepVerifier.create(router.route(request("deepseek-chat")))
+                .expectNextMatches(decision -> decision.primary().getName().equals("deepseek")
+                        && decision.fallbacks().getFirst().getName().equals("backup"))
+                .verifyComplete();
+    }
+
     private GatewayProperties properties() {
         GatewayProperties properties = new GatewayProperties();
         properties.getProviders().clear();
@@ -109,5 +168,22 @@ class ModelAliasProviderRouterTest {
         provider.setBaseUrl("http://localhost");
         provider.setModels(List.of(model));
         return provider;
+    }
+
+    private GatewayProperties.Pricing pricing(double inputPer1k, double outputPer1k) {
+        GatewayProperties.Pricing pricing = new GatewayProperties.Pricing();
+        pricing.setInputPer1k(inputPer1k);
+        pricing.setOutputPer1k(outputPer1k);
+        return pricing;
+    }
+
+    private ChatRequest request(String model) {
+        ChatRequest request = new ChatRequest();
+        request.setModel(model);
+        ChatMessage message = new ChatMessage();
+        message.setRole("user");
+        message.setContent("hello");
+        request.setMessages(new ArrayList<>(List.of(message)));
+        return request;
     }
 }

@@ -24,6 +24,7 @@ public class MockProvider implements LlmProvider {
     public Mono<Object> chat(ChatRequest request, GatewayProperties.Provider provider) {
         Mono<Object> response = switch (provider.getMockBehavior()) {
             case "fail-400" -> Mono.error(new ProviderException(400, "Mock provider returned HTTP 400"));
+            case "fail-429" -> Mono.error(new ProviderException(429, "Mock provider returned HTTP 429"));
             case "fail-500" -> Mono.error(new ProviderException(500, "Mock provider returned HTTP 500"));
             case "timeout" -> Mono.delay(effectiveDelay(provider.getMockDelay(), Duration.ofSeconds(60)))
                     .then(Mono.just(successResponse(request, provider)));
@@ -40,6 +41,7 @@ public class MockProvider implements LlmProvider {
     public Flux<ServerSentEvent<String>> chatStream(ChatRequest request, GatewayProperties.Provider provider) {
         return switch (provider.getMockBehavior()) {
             case "fail-400" -> Flux.error(new ProviderException(400, "Mock provider returned HTTP 400"));
+            case "fail-429" -> Flux.error(new ProviderException(429, "Mock provider returned HTTP 429"));
             case "fail-500" -> Flux.error(new ProviderException(500, "Mock provider returned HTTP 500"));
             case "timeout" -> Flux.interval(effectiveDelay(provider.getMockDelay(), Duration.ofSeconds(60)))
                     .take(1)

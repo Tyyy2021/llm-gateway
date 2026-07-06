@@ -1,0 +1,30 @@
+gateway:
+  cache:
+    exact:
+      enabled: false
+  routing:
+    strategy: cost-aware
+    default-output-tokens: 1024
+  providers:
+    - name: mock-premium
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      mock-response: premium
+      models:
+        - deepseek-chat
+      pricing:
+        deepseek-chat:
+          input-per-1k: 0.0002
+          output-per-1k: 0.0020
+    - name: mock-cheap
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      mock-response: cheap
+      models:
+        - deepseek-chat
+      pricing:
+        deepseek-chat:
+          input-per-1k: 0.0004
+          output-per-1k: 0.0006

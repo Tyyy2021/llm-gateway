@@ -12,13 +12,31 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.llmgateway.api.dto.ChatRequest;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import org.springframework.stereotype.Component;
 
 @Component
 public class ExactCacheKeyGenerator {
+
+    private static final List<String> OUTPUT_AFFECTING_FIELDS = List.of(
+            "model",
+            "messages",
+            "temperature",
+            "top_p",
+            "max_tokens",
+            "tools",
+            "tool_choice",
+            "response_format",
+            "seed",
+            "n",
+            "stop",
+            "presence_penalty",
+            "frequency_penalty",
+            "logit_bias");
 
     private final ObjectMapper canonicalMapper;
 
@@ -31,11 +49,16 @@ public class ExactCacheKeyGenerator {
 
     public String keyOf(ChatRequest request) {
         JsonNode tree = canonicalMapper.valueToTree(request);
+        ObjectNode cacheKeyView = JsonNodeFactory.instance.objectNode();
         if (tree instanceof ObjectNode objectNode) {
-            objectNode.remove("stream");
-            objectNode.remove("stream_options");
+            for (String field : OUTPUT_AFFECTING_FIELDS) {
+                JsonNode value = objectNode.get(field);
+                if (value != null && !value.isNull()) {
+                    cacheKeyView.set(field, value);
+                }
+            }
         }
-        byte[] canonicalJson = writeCanonicalJson(sortRecursively(tree));
+        byte[] canonicalJson = writeCanonicalJson(sortRecursively(cacheKeyView));
         return sha256Hex(canonicalJson);
     }
 
@@ -71,11 +94,7 @@ public class ExactCacheKeyGenerator {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(value);
-            StringBuilder hex = new StringBuilder(hash.length * 2);
-            for (byte b : hash) {
-                hex.append("%02x".formatted(b));
-            }
-            return hex.toString();
+            return HexFormat.of().formatHex(hash);
         } catch (NoSuchAlgorithmException ex) {
             throw new IllegalStateException("SHA-256 is not available", ex);
         }

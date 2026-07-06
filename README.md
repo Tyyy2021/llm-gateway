@@ -50,6 +50,20 @@ docker compose up -d redis
 
 The service starts at `http://localhost:8080`.
 
+## Observability Stack
+
+The compose file can also start Prometheus and Grafana. Prometheus scrapes the gateway running on the host at `http://localhost:8080/actuator/prometheus`.
+
+```bash
+docker compose up -d redis prometheus grafana
+```
+
+Grafana is available at `http://localhost:3000` with `admin` / `admin`. The provisioned `LLM Gateway Overview` dashboard shows throughput, latency, cache hit/miss, token accounting, actual cost, saved cost, fallback/retry counts, routing decisions, stream latency, and circuit-breaker state.
+
+## Design Docs
+
+- Semantic cache design: `docs/design/semantic-cache-design.md`
+
 ## Verify
 
 ```bash
@@ -77,6 +91,41 @@ curl -s http://localhost:8080/actuator/prometheus | grep gateway_
 
 Streaming metrics are exposed as `gateway_stream_requests_total` and `gateway_stream_latency_seconds`.
 Routing metrics are exposed as `gateway_routing_decisions_total`.
+Cost metrics for OpenAI-compatible `usage` are exposed as `gateway_cost_usd_total`, `gateway_cost_saved_usd_total`, and `gateway_tokens_total`; streaming requests are accounted when an upstream usage chunk is present.
+
+## Cache Cost Demo
+
+The `cache-cost-demo` profile uses a priced mock provider and exact cache, so it can demonstrate cost accounting without a real model API key. The first request is a cache miss and records actual cost; the second identical request is a cache hit and records saved cost.
+
+```bash
+docker compose up -d redis prometheus grafana
+mvn spring-boot:run -Dspring-boot.run.profiles=cache-cost-demo
+
+for i in 1 2; do
+  curl -s -i -X POST http://localhost:8080/v1/chat/completions \
+    -H 'Authorization: Bearer gw_test_key' \
+    -H 'Content-Type: application/json' \
+    -d '{"model":"deepseek-chat","temperature":0.2,"top_p":0.2,"messages":[{"role":"user","content":"cache cost demo"}]}' \
+    | grep -i 'x-gateway-cache'
+done
+
+curl -s http://localhost:8080/actuator/prometheus | grep -E 'gateway_cost_(usd|saved_usd)_total|gateway_tokens_total|gateway_cache_(hit|miss|coalesced)_total'
+```
+
+## Benchmark
+
+For repeatable local benchmark evidence, run the cache/cost benchmark script against the `cache-cost-demo` profile. It writes raw request data, a metrics snapshot, and a Markdown report under `benchmark-results/`.
+
+```bash
+docker compose up -d redis prometheus grafana
+mvn spring-boot:run -Dspring-boot.run.profiles=cache-cost-demo
+
+scripts/benchmark-cache-cost.sh --requests 200 --concurrency 20
+```
+
+Use `docs/performance/benchmark-report-template.md` to copy stable numbers into a resume-ready report.
+The latest checked-in local cache/cost report is `docs/performance/latest-cache-cost-report.md`.
+The single-flight stampede-protection smoke report is `docs/performance/single-flight-smoke-report.md`.
 
 ## Fallback Demo
 
@@ -94,6 +143,17 @@ curl -s -X POST http://localhost:8080/v1/chat/completions \
 curl -s http://localhost:8080/actuator/prometheus | grep 'gateway_provider_fallbacks_total'
 ```
 
+## Real OpenAI-Compatible Backup Demo
+
+The `multi-provider-demo` profile configures DeepSeek plus a second OpenAI-compatible backup endpoint for the same public model alias. Use this with a real compatible endpoint that accepts `deepseek-chat`.
+
+```bash
+export DEEPSEEK_API_KEY=your_deepseek_key
+export BACKUP_OPENAI_COMPATIBLE_BASE_URL=https://your-compatible-endpoint.example.com
+export BACKUP_OPENAI_COMPATIBLE_API_KEY=your_backup_key
+mvn spring-boot:run -Dspring-boot.run.profiles=multi-provider-demo
+```
+
 ## Weighted Routing Demo
 
 The `weighted-demo` profile uses two mock providers and the `weighted` routing strategy. It does not require a real model API key. Consecutive requests to the same model are distributed with smooth weighted round-robin; the demo profile uses a `2:1` ratio.
@@ -108,6 +168,22 @@ for i in 1 2 3; do
     -d '{"model":"deepseek-chat","temperature":0.9,"messages":[{"role":"user","content":"route demo"}]}' \
     | grep -i 'x-gateway-provider'
 done
+
+curl -s http://localhost:8080/actuator/prometheus | grep 'gateway_routing_decisions_total'
+```
+
+## Cost-Aware Routing Demo
+
+The `cost-aware-demo` profile uses two mock providers with different model prices. It does not require a real model API key. The router estimates request cost from prompt size and `max_tokens`, then selects the cheapest priced provider while keeping the other providers as fallbacks.
+
+```bash
+mvn spring-boot:run -Dspring-boot.run.profiles=cost-aware-demo
+
+curl -s -i -X POST http://localhost:8080/v1/chat/completions \
+  -H 'Authorization: Bearer gw_test_key' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"deepseek-chat","max_tokens":1000,"temperature":0.9,"messages":[{"role":"user","content":"cost route demo"}]}' \
+  | grep -i 'x-gateway-provider'
 
 curl -s http://localhost:8080/actuator/prometheus | grep 'gateway_routing_decisions_total'
 ```

@@ -1,0 +1,32 @@
+gateway:
+  routing:
+    strategy: model-alias
+  providers:
+    - name: deepseek
+      type: openai-compatible
+      enabled: true
+      base-url: https://api.deepseek.com
+      api-key: ${DEEPSEEK_API_KEY:}
+      weight: 100
+      models:
+        - deepseek-chat
+        - deepseek-reasoner
+      pricing:
+        deepseek-chat:
+          input-per-1k: 0.0002
+          output-per-1k: 0.0008
+        deepseek-reasoner:
+          input-per-1k: 0.00055
+          output-per-1k: 0.00219
+    - name: compatible-backup
+      type: openai-compatible
+      enabled: true
+      base-url: ${BACKUP_OPENAI_COMPATIBLE_BASE_URL}
+      api-key: ${BACKUP_OPENAI_COMPATIBLE_API_KEY}
+      weight: 50
+      models:
+        - deepseek-chat
+      pricing:
+        deepseek-chat:
+          input-per-1k: ${BACKUP_DEEPSEEK_CHAT_INPUT_PER_1K:0.0005}
+          output-per-1k: ${BACKUP_DEEPSEEK_CHAT_OUTPUT_PER_1K:0.0015}

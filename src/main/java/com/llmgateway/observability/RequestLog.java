@@ -10,6 +10,10 @@ public record RequestLog(
         String provider,
         String cacheStatus,
         int status,
+        int inputTokens,
+        int outputTokens,
+        double costUsd,
+        double savedUsd,
         long latencyMillis,
         Instant createdAt
 ) {

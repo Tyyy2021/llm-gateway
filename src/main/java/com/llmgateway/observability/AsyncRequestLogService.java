@@ -23,7 +23,7 @@ public class AsyncRequestLogService implements RequestLogService {
                 .onBackpressureDrop(dropped ->
                         log.warn("Dropped request log because async log sink is overloaded: requestId={}", dropped.requestId()))
                 .subscribe(requestLog -> log.info(
-                        "request_log requestId={} keyId={} tenant={} model={} provider={} cache={} status={} latencyMs={}",
+                        "request_log requestId={} keyId={} tenant={} model={} provider={} cache={} status={} inputTokens={} outputTokens={} costUsd={} savedUsd={} latencyMs={}",
                         requestLog.requestId(),
                         requestLog.keyId(),
                         requestLog.tenant(),
@@ -31,6 +31,10 @@ public class AsyncRequestLogService implements RequestLogService {
                         requestLog.provider(),
                         requestLog.cacheStatus(),
                         requestLog.status(),
+                        requestLog.inputTokens(),
+                        requestLog.outputTokens(),
+                        requestLog.costUsd(),
+                        requestLog.savedUsd(),
                         requestLog.latencyMillis()));
     }
 

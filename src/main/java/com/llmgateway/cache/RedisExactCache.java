@@ -37,6 +37,12 @@ public class RedisExactCache implements ExactCache {
         if (request.getTools() != null || request.getToolChoice() != null) {
             return false;
         }
+        if (request.getN() != null && request.getN() != 1) {
+            return false;
+        }
+        if (request.getTopP() != null && request.getTopP() > exact.getOnlyWhenTopPBelow()) {
+            return false;
+        }
         if (request.getTemperature() == null) {
             return exact.isAllowMissingTemperature();
         }

@@ -6,6 +6,11 @@ import com.llmgateway.pipeline.GatewayChain;
 import com.llmgateway.pipeline.GatewayContext;
 import com.llmgateway.pipeline.GatewayResponse;
 import com.llmgateway.pipeline.GatewayStage;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -17,8 +22,10 @@ public class ExactCacheStage implements GatewayStage {
 
     private static final String CACHE_CONTROL_HEADER = "x-gateway-cache";
     private static final String CACHE_OFF = "off";
+    private static final String CACHE_COALESCED = "COALESCED";
 
     private final ExactCache exactCache;
+    private final ConcurrentMap<String, Mono<GatewayResponse>> inflight = new ConcurrentHashMap<>();
 
     public ExactCacheStage(ExactCache exactCache) {
         this.exactCache = exactCache;
@@ -39,8 +46,11 @@ public class ExactCacheStage implements GatewayStage {
                         return Mono.just(GatewayResponse.ok(lookup.cached()));
                     }
                     context.cacheStatus("MISS");
-                    return chain.next(context)
-                            .flatMap(response -> writeThroughIfSuccessful(lookup.key(), response));
+                    return singleFlight(
+                            lookup.key(),
+                            context,
+                            () -> chain.next(context)
+                                    .flatMap(response -> writeThroughIfSuccessful(lookup.key(), response)));
                 });
     }
 
@@ -56,5 +66,25 @@ public class ExactCacheStage implements GatewayStage {
         return exactCache.store(key, response.body())
                 .onErrorResume(ex -> Mono.empty())
                 .thenReturn(response);
+    }
+
+    private Mono<GatewayResponse> singleFlight(
+            String key,
+            GatewayContext context,
+            Supplier<Mono<GatewayResponse>> sourceSupplier) {
+        AtomicBoolean owner = new AtomicBoolean(false);
+        return inflight.computeIfAbsent(key, ignored -> {
+            owner.set(true);
+            AtomicReference<Mono<GatewayResponse>> self = new AtomicReference<>();
+            Mono<GatewayResponse> shared = sourceSupplier.get()
+                    .doFinally(signalType -> inflight.remove(key, self.get()))
+                    .cache();
+            self.set(shared);
+            return shared;
+        }).doFirst(() -> {
+            if (!owner.get()) {
+                context.cacheStatus(CACHE_COALESCED);
+            }
+        });
     }
 }

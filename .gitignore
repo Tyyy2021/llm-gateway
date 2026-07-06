@@ -4,5 +4,9 @@ target/
 .vscode/
 
 .env
+benchmark-results/
 DESIGN.md
 LLM网关-设计与实现交接.md
+代码评审-改进清单.md
+AGENT_MEMORY.md
+面试.md

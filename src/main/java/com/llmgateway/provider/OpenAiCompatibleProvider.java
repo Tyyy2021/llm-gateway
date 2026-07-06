@@ -2,6 +2,8 @@ package com.llmgateway.provider;
 
 import com.llmgateway.api.dto.ChatRequest;
 import com.llmgateway.config.GatewayProperties;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
@@ -22,6 +24,7 @@ public class OpenAiCompatibleProvider implements LlmProvider {
             };
 
     private final WebClient.Builder webClientBuilder;
+    private final ConcurrentMap<String, WebClient> webClients = new ConcurrentHashMap<>();
 
     public OpenAiCompatibleProvider(WebClient.Builder webClientBuilder) {
         this.webClientBuilder = webClientBuilder;
@@ -73,10 +76,10 @@ public class OpenAiCompatibleProvider implements LlmProvider {
             throw new ProviderException(502, "Provider %s api key is not configured".formatted(provider.getName()));
         }
 
-        return webClientBuilder.clone()
+        return webClients.computeIfAbsent(provider.getName(), ignored -> webClientBuilder.clone()
                 .baseUrl(provider.getBaseUrl())
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + provider.getApiKey())
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                .build();
+                .build());
     }
 }

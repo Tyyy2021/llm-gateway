@@ -49,22 +49,21 @@ public class DefaultResilientCaller implements ResilientCaller {
 
     @Override
     public Mono<Object> call(GatewayContext context) {
-        RoutingDecision decision = context.routingDecision()
-                .orElseThrow(() -> new IllegalStateException("ResilientCaller requires RoutingDecision"));
-        List<GatewayProperties.Provider> candidates = new ArrayList<>();
-        candidates.add(decision.primary());
-        candidates.addAll(decision.fallbacks());
-        return callCandidate(context, candidates, 0);
+        return callCandidate(context, candidates(context), 0);
     }
 
     @Override
     public Flux<ServerSentEvent<String>> callStream(GatewayContext context) {
+        return callStreamCandidate(context, candidates(context), 0);
+    }
+
+    private List<GatewayProperties.Provider> candidates(GatewayContext context) {
         RoutingDecision decision = context.routingDecision()
                 .orElseThrow(() -> new IllegalStateException("ResilientCaller requires RoutingDecision"));
         List<GatewayProperties.Provider> candidates = new ArrayList<>();
         candidates.add(decision.primary());
         candidates.addAll(decision.fallbacks());
-        return callStreamCandidate(context, candidates, 0);
+        return List.copyOf(candidates);
     }
 
     private Mono<Object> callCandidate(GatewayContext context, List<GatewayProperties.Provider> candidates, int index) {
@@ -74,13 +73,8 @@ public class DefaultResilientCaller implements ResilientCaller {
 
         return callProvider(context, provider, fallback)
                 .onErrorResume(error -> {
-                    if (index + 1 < candidates.size() && errorClassifier.fallbackable(error)) {
-                        meterRegistry.counter(
-                                "gateway.provider.fallbacks",
-                                "from", provider.getName(),
-                                "to", candidates.get(index + 1).getName(),
-                                "model", context.request().getModel()
-                        ).increment();
+                    if (canFallback(candidates, index, error)) {
+                        recordFallback(context, provider, nextProvider(candidates, index));
                         return callCandidate(context, candidates, index + 1);
                     }
                     return Mono.error(error);
@@ -96,21 +90,11 @@ public class DefaultResilientCaller implements ResilientCaller {
         return implementation.chat(context.request(), provider)
                 .transformDeferred(TimeLimiterOperator.of(timeLimiter))
                 .transformDeferred(RetryOperator.of(retry))
+                // The circuit breaker is intentionally outside retry: one gateway request is one health sample.
+                // Retry absorbs transient provider jitter without multiplying breaker failure counts per attempt.
                 .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
-                .doOnSuccess(response -> meterRegistry.counter(
-                        "gateway.provider.calls",
-                        "provider", provider.getName(),
-                        "model", context.request().getModel(),
-                        "fallback", String.valueOf(fallback),
-                        "outcome", "success"
-                ).increment())
-                .doOnError(error -> meterRegistry.counter(
-                        "gateway.provider.calls",
-                        "provider", provider.getName(),
-                        "model", context.request().getModel(),
-                        "fallback", String.valueOf(fallback),
-                        "outcome", "error"
-                ).increment());
+                .doOnSuccess(response -> recordProviderCall(context, provider, fallback, "success"))
+                .doOnError(error -> recordProviderCall(context, provider, fallback, "error"));
     }
 
     private Flux<ServerSentEvent<String>> callStreamCandidate(
@@ -123,15 +107,8 @@ public class DefaultResilientCaller implements ResilientCaller {
 
         return callProviderStream(context, provider, fallback)
                 .switchOnFirst((signal, stream) -> {
-                    if (signal.isOnError()
-                            && index + 1 < candidates.size()
-                            && errorClassifier.fallbackable(signal.getThrowable())) {
-                        meterRegistry.counter(
-                                "gateway.provider.fallbacks",
-                                "from", provider.getName(),
-                                "to", candidates.get(index + 1).getName(),
-                                "model", context.request().getModel()
-                        ).increment();
+                    if (signal.isOnError() && canFallback(candidates, index, signal.getThrowable())) {
+                        recordFallback(context, provider, nextProvider(candidates, index));
                         return callStreamCandidate(context, candidates, index + 1);
                     }
                     return stream;
@@ -148,27 +125,57 @@ public class DefaultResilientCaller implements ResilientCaller {
         return implementation.chatStream(context.request(), provider)
                 .timeout(properties.getResilience().getTimeout())
                 .transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
-                .doOnComplete(() -> meterRegistry.counter(
-                        "gateway.provider.stream.calls",
-                        "provider", provider.getName(),
-                        "model", context.request().getModel(),
-                        "fallback", String.valueOf(fallback),
-                        "outcome", "success"
-                ).increment())
-                .doOnCancel(() -> meterRegistry.counter(
-                        "gateway.provider.stream.calls",
-                        "provider", provider.getName(),
-                        "model", context.request().getModel(),
-                        "fallback", String.valueOf(fallback),
-                        "outcome", "cancel"
-                ).increment())
-                .doOnError(error -> meterRegistry.counter(
-                        "gateway.provider.stream.calls",
-                        "provider", provider.getName(),
-                        "model", context.request().getModel(),
-                        "fallback", String.valueOf(fallback),
-                        "outcome", "error"
-                ).increment());
+                .doOnComplete(() -> recordProviderStreamCall(context, provider, fallback, "success"))
+                .doOnCancel(() -> recordProviderStreamCall(context, provider, fallback, "cancel"))
+                .doOnError(error -> recordProviderStreamCall(context, provider, fallback, "error"));
+    }
+
+    private boolean canFallback(List<GatewayProperties.Provider> candidates, int index, Throwable error) {
+        return index + 1 < candidates.size() && errorClassifier.fallbackable(error);
+    }
+
+    private GatewayProperties.Provider nextProvider(List<GatewayProperties.Provider> candidates, int index) {
+        return candidates.get(index + 1);
+    }
+
+    private void recordFallback(
+            GatewayContext context,
+            GatewayProperties.Provider from,
+            GatewayProperties.Provider to) {
+        meterRegistry.counter(
+                "gateway.provider.fallbacks",
+                "from", from.getName(),
+                "to", to.getName(),
+                "model", context.request().getModel()
+        ).increment();
+    }
+
+    private void recordProviderCall(
+            GatewayContext context,
+            GatewayProperties.Provider provider,
+            boolean fallback,
+            String outcome) {
+        meterRegistry.counter(
+                "gateway.provider.calls",
+                "provider", provider.getName(),
+                "model", context.request().getModel(),
+                "fallback", String.valueOf(fallback),
+                "outcome", outcome
+        ).increment();
+    }
+
+    private void recordProviderStreamCall(
+            GatewayContext context,
+            GatewayProperties.Provider provider,
+            boolean fallback,
+            String outcome) {
+        meterRegistry.counter(
+                "gateway.provider.stream.calls",
+                "provider", provider.getName(),
+                "model", context.request().getModel(),
+                "fallback", String.valueOf(fallback),
+                "outcome", outcome
+        ).increment();
     }
 
     private CircuitBreaker circuitBreaker(GatewayProperties.Provider provider) {

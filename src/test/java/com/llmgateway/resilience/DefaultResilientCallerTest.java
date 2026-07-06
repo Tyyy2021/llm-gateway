@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import reactor.test.StepVerifier;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
 class DefaultResilientCallerTest {
 
     @Test
@@ -31,6 +33,26 @@ class DefaultResilientCallerTest {
                 .expectNextMatches(response -> response.toString().contains("fallback-ok")
                         && context.upstreamProvider().orElseThrow().equals("backup"))
                 .verifyComplete();
+    }
+
+    @Test
+    void fallsBackWhenPrimaryReturns429() {
+        GatewayProperties properties = properties(Duration.ofSeconds(1), 3);
+        GatewayProperties.Provider limited = provider("limited", "fail-429");
+        GatewayProperties.Provider backup = provider("backup", "success");
+        backup.setMockResponse("rate-limit-fallback-ok");
+        properties.getProviders().addAll(List.of(limited, backup));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+
+        GatewayContext context = contextWithRoute(limited, backup);
+        DefaultResilientCaller caller = caller(properties, meterRegistry);
+
+        StepVerifier.create(caller.call(context))
+                .expectNextMatches(response -> response.toString().contains("rate-limit-fallback-ok")
+                        && context.upstreamProvider().orElseThrow().equals("backup"))
+                .verifyComplete();
+
+        assertFallbackRecordedOnce(meterRegistry, "limited", "backup");
     }
 
     @Test
@@ -87,6 +109,27 @@ class DefaultResilientCallerTest {
     }
 
     @Test
+    void streamFallsBackWhenPrimaryReturns429BeforeFirstChunk() {
+        GatewayProperties properties = properties(Duration.ofSeconds(1), 3);
+        GatewayProperties.Provider limited = provider("limited", "fail-429");
+        GatewayProperties.Provider backup = provider("backup", "success");
+        backup.setMockResponse("stream-rate-limit-fallback-ok");
+        properties.getProviders().addAll(List.of(limited, backup));
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+
+        GatewayContext context = contextWithRoute(limited, backup);
+        DefaultResilientCaller caller = caller(properties, meterRegistry);
+
+        StepVerifier.create(caller.callStream(context).map(event -> event.data()))
+                .expectNextMatches(data -> data.contains("stream-rate-limit-fallback-ok")
+                        && context.upstreamProvider().orElseThrow().equals("backup"))
+                .expectNext("[DONE]")
+                .verifyComplete();
+
+        assertFallbackRecordedOnce(meterRegistry, "limited", "backup");
+    }
+
+    @Test
     void streamDoesNotFallbackAfterFirstChunkWasEmitted() {
         GatewayProperties properties = properties(Duration.ofSeconds(1), 1);
         GatewayProperties.Provider unstable = provider("unstable", "stream-fail-after-first");
@@ -105,21 +148,72 @@ class DefaultResilientCallerTest {
                 .verify();
     }
 
+    @Test
+    void retryAttemptsDoNotIndependentlyOpenCircuitBreaker() {
+        GatewayProperties properties = properties(Duration.ofSeconds(1), 3);
+        GatewayProperties.Provider broken = provider("broken", "fail-500");
+        properties.getProviders().add(broken);
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        DefaultResilientCaller caller = caller(properties, meterRegistry);
+
+        StepVerifier.create(caller.call(contextWithRoute(broken, List.of())))
+                .expectErrorMatches(error -> error instanceof ProviderException providerException
+                        && providerException.statusCode() == 500)
+                .verify();
+
+        assertThat(meterRegistry.find("gateway.provider.retries")
+                .tags("provider", "broken", "event", "RETRY")
+                .counter()
+                .count()).isEqualTo(2);
+        assertCircuitBreakerState(meterRegistry, "broken", 0.0);
+
+        StepVerifier.create(caller.call(contextWithRoute(broken, List.of())))
+                .expectErrorMatches(error -> error instanceof ProviderException providerException
+                        && providerException.statusCode() == 500)
+                .verify();
+
+        assertCircuitBreakerState(meterRegistry, "broken", 1.0);
+    }
+
     private DefaultResilientCaller caller(GatewayProperties properties) {
+        return caller(properties, new SimpleMeterRegistry());
+    }
+
+    private DefaultResilientCaller caller(GatewayProperties properties, SimpleMeterRegistry meterRegistry) {
         return new DefaultResilientCaller(
                 properties,
                 new ProviderRegistry(properties, List.of(new MockProvider())),
                 new ProviderErrorClassifier(),
-                new SimpleMeterRegistry());
+                meterRegistry);
+    }
+
+    private void assertFallbackRecordedOnce(SimpleMeterRegistry meterRegistry, String from, String to) {
+        assertThat(meterRegistry.find("gateway.provider.fallbacks")
+                .tags("from", from, "to", to, "model", "deepseek-chat")
+                .counter()
+                .count()).isEqualTo(1);
+    }
+
+    private void assertCircuitBreakerState(SimpleMeterRegistry meterRegistry, String provider, double expected) {
+        assertThat(meterRegistry.find("gateway.circuitbreaker.state")
+                .tag("provider", provider)
+                .gauge()
+                .value()).isEqualTo(expected);
     }
 
     private GatewayContext contextWithRoute(
             GatewayProperties.Provider primary,
             GatewayProperties.Provider fallback) {
+        return contextWithRoute(primary, List.of(fallback));
+    }
+
+    private GatewayContext contextWithRoute(
+            GatewayProperties.Provider primary,
+            List<GatewayProperties.Provider> fallbacks) {
         ChatRequest request = new ChatRequest();
         request.setModel("deepseek-chat");
         GatewayContext context = GatewayContext.create(request, HttpHeaders.EMPTY);
-        context.routingDecision(new RoutingDecision(primary, List.of(fallback), "model-alias"));
+        context.routingDecision(new RoutingDecision(primary, fallbacks, "model-alias"));
         return context;
     }
 
