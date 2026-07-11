@@ -1,0 +1,202 @@
+package com.llmgateway.semantic;
+
+import com.llmgateway.config.GatewayProperties;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
+import reactor.netty.DisposableServer;
+import reactor.netty.http.server.HttpServer;
+import reactor.test.StepVerifier;
+
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class OpenAiCompatibleEmbeddingClientTest {
+
+    private final AtomicReference<String> body = new AtomicReference<>();
+    private final AtomicReference<String> authorization = new AtomicReference<>();
+    private DisposableServer server;
+
+    @AfterEach
+    void stopServer() {
+        if (server != null) {
+            server.disposeNow();
+        }
+    }
+
+    @Test
+    void postsOpenAiCompatibleRequestAndReturnsUsage() {
+        server = HttpServer.create()
+                .port(0)
+                .handle((request, response) -> {
+                    authorization.set(request.requestHeaders().get(HttpHeaders.AUTHORIZATION));
+                    return request.receive().aggregate().asString()
+                            .doOnNext(body::set)
+                            .then(response.status(200)
+                                    .header("Content-Type", "application/json")
+                                    .sendString(Mono.just("""
+                                            {"object":"list","model":"text-embedding-v4",
+                                             "data":[{"index":0,"embedding":[0.1,0.2]}],
+                                             "usage":{"prompt_tokens":7,"total_tokens":7}}
+                                            """))
+                                    .then());
+                })
+                .bindNow();
+
+        OpenAiCompatibleEmbeddingClient client = client(server.port(), 2, "secret-test-key");
+
+        StepVerifier.create(client.embed("text-embedding-v4", "hello"))
+                .assertNext(result -> {
+                    assertThat(result.vector()).containsExactly(0.1f, 0.2f);
+                    assertThat(result.promptTokens()).isEqualTo(7L);
+                    assertThat(result.provider()).isEqualTo("bailian");
+                })
+                .verifyComplete();
+
+        assertThat(body.get()).contains("\"model\":\"text-embedding-v4\"")
+                .contains("\"input\":\"hello\"")
+                .contains("\"dimensions\":2")
+                .contains("\"encoding_format\":\"float\"");
+        assertThat(authorization).hasValue("Bearer secret-test-key");
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "401,AUTHENTICATION",
+            "403,AUTHENTICATION",
+            "429,RATE_LIMIT",
+            "400,CLIENT",
+            "500,SERVER"
+    })
+    void mapsHttpStatusWithoutLeakingBody(int status, EmbeddingErrorCategory category) {
+        OpenAiCompatibleEmbeddingClient client = clientReturning(
+                status,
+                "{\"error\":\"secret-test-key hello\"}");
+
+        StepVerifier.create(client.embed("text-embedding-v4", "hello"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(EmbeddingClientException.class);
+                    EmbeddingClientException exception = (EmbeddingClientException) error;
+                    assertThat(exception.category()).isEqualTo(category);
+                    assertThat(exception.statusCode()).isEqualTo(status);
+                    assertThat(exception.getMessage())
+                            .doesNotContain("secret-test-key")
+                            .doesNotContain("hello");
+                })
+                .verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"data\":[]}",
+            "{\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]},{\"index\":1,\"embedding\":[0.3,0.4]}]}",
+            "{\"data\":[{\"index\":1,\"embedding\":[0.1,0.2]}]}",
+            "{\"data\":[{\"index\":0,\"embedding\":[0.1]}]}",
+            "{\"data\":[{\"index\":0,\"embedding\":[0.0,0.0]}]}",
+            "{\"model\":\"   \",\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]}]}"
+    })
+    void rejectsInvalidEmbeddingPayload(String json) {
+        StepVerifier.create(clientReturning(200, json).embed("text-embedding-v4", "hello"))
+                .expectErrorMatches(error -> error instanceof EmbeddingClientException exception
+                        && exception.category() == EmbeddingErrorCategory.PROTOCOL)
+                .verify();
+    }
+
+    @Test
+    void fallsBackToTotalTokens() {
+        String json = """
+                {"data":[{"index":0,"embedding":[0.1,0.2]}],
+                 "usage":{"total_tokens":9}}
+                """;
+
+        StepVerifier.create(clientReturning(200, json).embed("text-embedding-v4", "hello"))
+                .assertNext(result -> assertThat(result.promptTokens()).isEqualTo(9L))
+                .verifyComplete();
+    }
+
+    @Test
+    void rejectsEmptyResponseBody() {
+        StepVerifier.create(clientReturning(200, "")
+                        .embed("text-embedding-v4", "hello"))
+                .expectErrorMatches(error -> error instanceof EmbeddingClientException exception
+                        && exception.category() == EmbeddingErrorCategory.PROTOCOL)
+                .verify();
+    }
+
+    @Test
+    void mapsNonFiniteJsonNumberToProtocolError() {
+        String json = "{\"data\":[{\"index\":0,\"embedding\":[NaN,0.2]}]}";
+
+        StepVerifier.create(clientReturning(200, json).embed("text-embedding-v4", "hello"))
+                .expectErrorMatches(error -> error instanceof EmbeddingClientException exception
+                        && exception.category() == EmbeddingErrorCategory.PROTOCOL)
+                .verify();
+    }
+
+    @Test
+    void mapsMalformedResponseWithoutRetainingBody() {
+        String json = "{\"data\":[secret-test-key hello]}";
+
+        StepVerifier.create(clientReturning(200, json).embed("text-embedding-v4", "hello"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(EmbeddingClientException.class);
+                    EmbeddingClientException exception = (EmbeddingClientException) error;
+                    assertThat(exception.category()).isEqualTo(EmbeddingErrorCategory.PROTOCOL);
+                    assertThat(exception.getCause()).isNull();
+                    assertThat(exception.getMessage())
+                            .doesNotContain("secret-test-key")
+                            .doesNotContain("hello");
+                })
+                .verify();
+    }
+
+    @Test
+    void mapsConnectionFailureToNetworkError() {
+        server = HttpServer.create().port(0).bindNow();
+        int closedPort = server.port();
+        server.disposeNow();
+        server = null;
+
+        StepVerifier.create(client(closedPort, 2, "secret-test-key")
+                        .embed("text-embedding-v4", "hello"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(EmbeddingClientException.class);
+                    EmbeddingClientException exception = (EmbeddingClientException) error;
+                    assertThat(exception.category()).isEqualTo(EmbeddingErrorCategory.NETWORK);
+                    assertThat(exception.getCause()).isNull();
+                    assertThat(exception.getMessage())
+                            .doesNotContain("secret-test-key")
+                            .doesNotContain("hello");
+                })
+                .verify();
+    }
+
+    private OpenAiCompatibleEmbeddingClient clientReturning(int status, String responseBody) {
+        server = HttpServer.create()
+                .port(0)
+                .handle((request, response) -> response.status(status)
+                        .header("Content-Type", "application/json")
+                        .sendString(Mono.just(responseBody))
+                        .then())
+                .bindNow();
+        return client(server.port(), 2, "secret-test-key");
+    }
+
+    private OpenAiCompatibleEmbeddingClient client(int port, int dimensions, String apiKey) {
+        GatewayProperties.SemanticEmbedding properties = new GatewayProperties.SemanticEmbedding();
+        properties.setType("openai-compatible");
+        properties.setProvider("bailian");
+        properties.setBaseUrl("http://127.0.0.1:" + port + "/v1/");
+        properties.setApiKey(apiKey);
+        properties.setModel("text-embedding-v4");
+        properties.setDimensions(dimensions);
+        properties.setSpaceId("qwen-text-embedding-v4-" + dimensions + "-v1");
+        return new OpenAiCompatibleEmbeddingClient(WebClient.builder(), properties);
+    }
+}

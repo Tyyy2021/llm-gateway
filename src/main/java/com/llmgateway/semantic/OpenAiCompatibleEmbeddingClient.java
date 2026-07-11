@@ -1,0 +1,160 @@
+package com.llmgateway.semantic;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.llmgateway.config.GatewayProperties;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
+import reactor.core.publisher.Mono;
+
+import java.net.URI;
+import java.util.List;
+
+public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
+
+    private final WebClient webClient;
+    private final GatewayProperties.SemanticEmbedding embedding;
+    private final URI endpoint;
+
+    public OpenAiCompatibleEmbeddingClient(
+            WebClient.Builder webClientBuilder,
+            GatewayProperties.SemanticEmbedding embedding) {
+        this.embedding = embedding;
+        String baseUrl = embedding.getBaseUrl().replaceFirst("/+$", "");
+        this.endpoint = URI.create(baseUrl + "/embeddings");
+        this.webClient = webClientBuilder.clone().build();
+    }
+
+    @Override
+    public Mono<EmbeddingResult> embed(String model, String input) {
+        return webClient.post()
+                .uri(endpoint)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + embedding.getApiKey())
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON)
+                .bodyValue(new EmbeddingRequest(
+                        model,
+                        input,
+                        embedding.getDimensions(),
+                        "float"))
+                .exchangeToMono(response -> {
+                    if (response.statusCode().isError()) {
+                        EmbeddingClientException error = httpError(
+                                response.statusCode().value());
+                        return response.releaseBody().then(Mono.error(error));
+                    }
+                    return response.bodyToMono(EmbeddingResponse.class);
+                })
+                .switchIfEmpty(Mono.error(protocol(
+                        "Embedding provider returned an empty response")))
+                .map(response -> toResult(model, response))
+                .onErrorMap(
+                        WebClientRequestException.class,
+                        error -> new EmbeddingClientException(
+                                EmbeddingErrorCategory.NETWORK,
+                                null,
+                                "Embedding provider request failed",
+                                null))
+                .onErrorMap(
+                        error -> !(error instanceof EmbeddingClientException),
+                        error -> new EmbeddingClientException(
+                                EmbeddingErrorCategory.PROTOCOL,
+                                null,
+                                "Embedding provider returned an invalid response",
+                                null));
+    }
+
+    private EmbeddingClientException httpError(int status) {
+        EmbeddingErrorCategory category;
+        if (status == 401 || status == 403) {
+            category = EmbeddingErrorCategory.AUTHENTICATION;
+        } else if (status == 429) {
+            category = EmbeddingErrorCategory.RATE_LIMIT;
+        } else if (status >= 400 && status < 500) {
+            category = EmbeddingErrorCategory.CLIENT;
+        } else {
+            category = EmbeddingErrorCategory.SERVER;
+        }
+        return new EmbeddingClientException(
+                category,
+                status,
+                "Embedding provider returned HTTP " + status + " (" + category + ")",
+                null);
+    }
+
+    private EmbeddingResult toResult(String requestedModel, EmbeddingResponse response) {
+        if (response == null || response.data() == null || response.data().size() != 1) {
+            throw protocol("Embedding response must contain exactly one result");
+        }
+        if (response.model() != null && response.model().isBlank()) {
+            throw protocol("Embedding response model must not be blank");
+        }
+
+        EmbeddingData data = response.data().getFirst();
+        if (data.index() != 0 || data.embedding() == null || data.embedding().isEmpty()) {
+            throw protocol("Embedding response result is invalid");
+        }
+        if (data.embedding().size() != embedding.getDimensions()) {
+            throw protocol("Embedding response dimensions do not match configuration");
+        }
+
+        float[] vector = new float[data.embedding().size()];
+        double normSquared = 0;
+        for (int index = 0; index < data.embedding().size(); index++) {
+            Double value = data.embedding().get(index);
+            if (value == null || !Double.isFinite(value)) {
+                throw protocol("Embedding response contains a non-finite value");
+            }
+            vector[index] = value.floatValue();
+            if (!Float.isFinite(vector[index])) {
+                throw protocol("Embedding response contains a non-finite float value");
+            }
+            normSquared += vector[index] * vector[index];
+        }
+        if (normSquared == 0) {
+            throw protocol("Embedding response contains a zero vector");
+        }
+
+        Long promptTokens = response.usage() == null
+                ? null
+                : response.usage().promptTokens() != null
+                        ? response.usage().promptTokens()
+                        : response.usage().totalTokens();
+        return new EmbeddingResult(
+                vector,
+                embedding.getProvider(),
+                response.model() == null ? requestedModel : response.model(),
+                vector.length,
+                promptTokens);
+    }
+
+    private EmbeddingClientException protocol(String message) {
+        return new EmbeddingClientException(
+                EmbeddingErrorCategory.PROTOCOL,
+                null,
+                message,
+                null);
+    }
+
+    private record EmbeddingRequest(
+            String model,
+            String input,
+            int dimensions,
+            @JsonProperty("encoding_format") String encodingFormat) {
+    }
+
+    private record EmbeddingResponse(
+            String model,
+            List<EmbeddingData> data,
+            EmbeddingUsage usage) {
+    }
+
+    private record EmbeddingData(int index, List<Double> embedding) {
+    }
+
+    private record EmbeddingUsage(
+            @JsonProperty("prompt_tokens") Long promptTokens,
+            @JsonProperty("total_tokens") Long totalTokens) {
+    }
+}
