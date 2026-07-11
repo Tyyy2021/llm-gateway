@@ -3,6 +3,7 @@ target/
 *.iml
 .vscode/
 .worktrees/
+.superpowers/
 
 .env
 benchmark-results/
