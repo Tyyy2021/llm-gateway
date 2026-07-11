@@ -3,6 +3,7 @@ package com.llmgateway.semantic;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.llmgateway.config.GatewayProperties;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -15,8 +16,10 @@ import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 import reactor.test.StepVerifier;
 
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -196,6 +199,30 @@ class OpenAiCompatibleEmbeddingClientTest {
                 .verify();
     }
 
+    @Test
+    void mapsTimeoutWithoutRetrying() {
+        AtomicInteger requests = new AtomicInteger();
+        server = HttpServer.create()
+                .port(0)
+                .handle((request, response) -> {
+                    requests.incrementAndGet();
+                    return Mono.never();
+                })
+                .bindNow();
+        OpenAiCompatibleEmbeddingClient client = client(
+                server.port(),
+                2,
+                "secret-test-key",
+                Duration.ofMillis(200));
+
+        StepVerifier.create(client.embed("text-embedding-v4", "hello"))
+                .expectErrorMatches(error -> error instanceof EmbeddingClientException exception
+                        && exception.category() == EmbeddingErrorCategory.TIMEOUT)
+                .verify();
+
+        assertThat(requests).hasValue(1);
+    }
+
     private OpenAiCompatibleEmbeddingClient clientReturning(int status, String responseBody) {
         server = HttpServer.create()
                 .port(0)
@@ -208,14 +235,30 @@ class OpenAiCompatibleEmbeddingClientTest {
     }
 
     private OpenAiCompatibleEmbeddingClient client(int port, int dimensions, String apiKey) {
-        GatewayProperties.SemanticEmbedding properties = new GatewayProperties.SemanticEmbedding();
-        properties.setType("openai-compatible");
-        properties.setProvider("bailian");
-        properties.setBaseUrl("http://127.0.0.1:" + port + "/v1/");
-        properties.setApiKey(apiKey);
-        properties.setModel("text-embedding-v4");
-        properties.setDimensions(dimensions);
-        properties.setSpaceId("qwen-text-embedding-v4-" + dimensions + "-v1");
-        return new OpenAiCompatibleEmbeddingClient(WebClient.builder(), properties);
+        return client(port, dimensions, apiKey, Duration.ofSeconds(1));
+    }
+
+    private OpenAiCompatibleEmbeddingClient client(
+            int port,
+            int dimensions,
+            String apiKey,
+            Duration timeout) {
+        GatewayProperties properties = new GatewayProperties();
+        GatewayProperties.SemanticEmbedding embedding =
+                properties.getCache().getSemantic().getEmbedding();
+        embedding.setType("openai-compatible");
+        embedding.setProvider("bailian");
+        embedding.setBaseUrl("http://127.0.0.1:" + port + "/v1/");
+        embedding.setApiKey(apiKey);
+        embedding.setModel("text-embedding-v4");
+        embedding.setDimensions(dimensions);
+        embedding.setSpaceId("qwen-text-embedding-v4-" + dimensions + "-v1");
+        embedding.setTimeout(timeout);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        return new OpenAiCompatibleEmbeddingClient(
+                WebClient.builder(),
+                embedding,
+                new SemanticDependencyGuard(properties, registry),
+                new SemanticEmbeddingTelemetry(registry));
     }
 }

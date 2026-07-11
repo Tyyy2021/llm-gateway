@@ -9,34 +9,70 @@ import org.springframework.web.reactive.function.client.WebClientRequestExceptio
 import reactor.core.publisher.Mono;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
 
     private final WebClient webClient;
-    private final GatewayProperties.SemanticEmbedding embedding;
+    private final GatewayProperties.SemanticEmbedding properties;
     private final URI endpoint;
+    private final SemanticDependencyGuard guard;
+    private final SemanticEmbeddingTelemetry telemetry;
 
     public OpenAiCompatibleEmbeddingClient(
             WebClient.Builder webClientBuilder,
-            GatewayProperties.SemanticEmbedding embedding) {
-        this.embedding = embedding;
-        String baseUrl = embedding.getBaseUrl().replaceFirst("/+$", "");
+            GatewayProperties.SemanticEmbedding properties,
+            SemanticDependencyGuard guard,
+            SemanticEmbeddingTelemetry telemetry) {
+        this.properties = Objects.requireNonNull(properties, "properties");
+        this.guard = Objects.requireNonNull(guard, "guard");
+        this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
+        String baseUrl = properties.getBaseUrl().replaceFirst("/+$", "");
         this.endpoint = URI.create(baseUrl + "/embeddings");
         this.webClient = webClientBuilder.clone().build();
     }
 
     @Override
     public Mono<EmbeddingResult> embed(String model, String input) {
+        return Mono.defer(() -> {
+            long start = System.nanoTime();
+            return guard.execute(
+                            SemanticDependency.EMBEDDING,
+                            properties.getTimeout(),
+                            () -> request(model, input))
+                    .doOnSuccess(result -> telemetry.recordSuccess(
+                            properties,
+                            result,
+                            elapsed(start)))
+                    .doOnError(error -> telemetry.recordFailure(
+                            properties,
+                            categoryOf(error),
+                            elapsed(start)))
+                    .onErrorMap(
+                            error -> error instanceof SemanticDependencyException dependencyError
+                                    && dependencyError.failure()
+                                            == SemanticDependencyFailure.TIMEOUT,
+                            error -> new EmbeddingClientException(
+                                    EmbeddingErrorCategory.TIMEOUT,
+                                    null,
+                                    "Embedding provider request timed out",
+                                    error));
+        });
+    }
+
+    private Mono<EmbeddingResult> request(String model, String input) {
         return webClient.post()
                 .uri(endpoint)
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + embedding.getApiKey())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + properties.getApiKey())
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON)
                 .bodyValue(new EmbeddingRequest(
                         model,
                         input,
-                        embedding.getDimensions(),
+                        properties.getDimensions(),
                         "float"))
                 .exchangeToMono(response -> {
                     if (response.statusCode().isError()) {
@@ -98,7 +134,7 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
                 || data.embedding().isEmpty()) {
             throw protocol("Embedding response result is invalid");
         }
-        if (data.embedding().size() != embedding.getDimensions()) {
+        if (data.embedding().size() != properties.getDimensions()) {
             throw protocol("Embedding response dimensions do not match configuration");
         }
 
@@ -126,10 +162,26 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
                         : response.usage().totalTokens();
         return new EmbeddingResult(
                 vector,
-                embedding.getProvider(),
+                properties.getProvider(),
                 response.model() == null ? requestedModel : response.model(),
                 vector.length,
                 promptTokens);
+    }
+
+    private String categoryOf(Throwable error) {
+        if (error instanceof SemanticDependencyException dependencyError) {
+            return dependencyError.failure() == SemanticDependencyFailure.TIMEOUT
+                    ? "timeout"
+                    : "circuit_open";
+        }
+        if (error instanceof EmbeddingClientException embeddingError) {
+            return embeddingError.category().name().toLowerCase(Locale.ROOT);
+        }
+        return "unknown";
+    }
+
+    private Duration elapsed(long startNanos) {
+        return Duration.ofNanos(System.nanoTime() - startNanos);
     }
 
     private EmbeddingClientException protocol(String message) {
