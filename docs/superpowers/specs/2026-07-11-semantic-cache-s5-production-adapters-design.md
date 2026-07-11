@@ -2,7 +2,7 @@
 
 日期：2026-07-11
 
-状态：设计已确认，待编写实施计划
+状态：设计已确认，S5A/S5B/S5C 实施计划已完成
 
 里程碑：M3-S5 生产级 Embedding 与向量存储适配器
 
@@ -420,7 +420,7 @@ Lua 参数允许二进制向量和响应。脚本不读取提示词原文。
 
 ## 11. 配置模型
 
-生产演示 Profile 示例：
+生产演示 Profile 在真实评测通过并晋级 Policy 后的示例：
 
 ```yaml
 gateway:
@@ -460,6 +460,8 @@ gateway:
 - 默认 `application.yml` 继续保持语义缓存关闭或本地适配器，不要求外部 Key。
 
 `.env` 仅用于本地脚本加载，Spring 配置只读取环境变量。`.env` 已被 Git 忽略，不进入镜像或报告。
+
+S5C 将 `gateway.cache.semantic.enabled`、阈值、维度和 `space-id` 放在独立的 Production Policy 中。仓库初始 Policy 固定 `enabled=false`；只有百炼真实评测同时达到困难负样本误命中率 0 和正样本召回率至少 85% 时，评测器才原子写入 `enabled=true` 与选中参数。评测失败时不晋级，避免“报告说不推荐、配置却已启用”的双重事实源。
 
 ## 12. 生成模型路由与缓存隔离
 
@@ -579,6 +581,7 @@ Embedding 成本不合并到现有 Provider 实际成本指标，避免改变已
 - `gateway.semantic.vector.duration`；
 - `gateway.semantic.dependency.circuitbreaker.state`；
 - `gateway.semantic.index.ready`。
+- `gateway.semantic.index.documents`，来自 `FT.INFO num_docs`，用于生产报告展示活跃索引文档数。
 
 推荐标签：
 
@@ -807,6 +810,7 @@ redis/redis-stack-server:7.4.0-v8
 12. 默认 `semantic.enabled=false` 或本地路径行为不变；
 13. Grafana 能展示真实 Embedding、Redis、熔断和成本指标；
 14. README 明确区分本地演示数据与真实 API 数据。
+15. Production Policy 只有在真实评测门槛通过后才为 `gateway.cache.semantic.enabled=true`。
 
 ## 20. Docker 与本地运行
 
@@ -871,7 +875,13 @@ Redisson 能提供更多 Redis 抽象，但为了三个 Search 命令增加大�
 
 ## 24. 实施阶段划分
 
-详细任务将在设计文档复核后由实施计划给出。高层顺序为：
+详细任务已拆分为三份可独立验收的中文实施计划：
+
+- `docs/superpowers/plans/2026-07-11-semantic-cache-s5a-embedding-adapter.md`；
+- `docs/superpowers/plans/2026-07-11-semantic-cache-s5b-redis-stack-vector-store.md`；
+- `docs/superpowers/plans/2026-07-11-semantic-cache-s5c-production-evaluation.md`。
+
+高层顺序为：
 
 1. 调整 Embedding 契约、配置和条件 Bean；
 2. 实现 HTTP Embedding 客户端及单元测试；
@@ -902,7 +912,10 @@ Redisson 能提供更多 Redis 抽象，但为了三个 Search 命令增加大�
 ## 26. 参考资料
 
 - [DeepSeek API 官方文档](https://api-docs.deepseek.com/)
+- [DeepSeek 模型列表](https://api-docs.deepseek.com/api/list-models)
+- [DeepSeek 官方价格](https://api-docs.deepseek.com/quick_start/pricing?article_id=article_1779470751466_8)
 - [阿里云百炼文本 Embedding](https://help.aliyun.com/zh/model-studio/text-embedding-synchronous-api)
+- [阿里云百炼模型价格](https://help.aliyun.com/zh/model-studio/model-pricing)
 - [Qwen 文本 Embedding](https://docs.qwencloud.com/developer-guides/embeddings/text-embedding)
 - [Qwen 文本生成模型](https://docs.qwencloud.com/developer-guides/getting-started/text-generation-models)
 - [Qwen3 Embedding 官方仓库](https://github.com/QwenLM/Qwen3-Embedding)
