@@ -1,10 +1,29 @@
 package com.llmgateway.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SemanticCacheConfigurationValidatorTest {
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "relative/path",
+            "ftp://embedding.example.com/v1",
+            "https:///missing-host",
+            "https://embedding.example.com/v1?region=test",
+            "https://embedding.example.com/v1#fragment"
+    })
+    void openAiCompatibleEmbeddingRequiresAbsoluteHttpBaseUrl(String baseUrl) {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getEmbedding().setBaseUrl(baseUrl);
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic embedding base-url must be an absolute HTTP(S) URI");
+    }
 
     @Test
     void openAiCompatibleEmbeddingRequiresExplicitProvider() {
@@ -58,6 +77,17 @@ class SemanticCacheConfigurationValidatorTest {
 
         assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
                 .hasMessage("Semantic embedding price and currency must be configured together");
+    }
+
+    @Test
+    void currencyMustBeRecognizedByIso4217() {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getEmbedding().setInputPer1k(0.0005);
+        properties.getCache().getSemantic().getEmbedding().setCurrency("ZZZ");
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic embedding currency must be an ISO 4217 code");
     }
 
     @Test

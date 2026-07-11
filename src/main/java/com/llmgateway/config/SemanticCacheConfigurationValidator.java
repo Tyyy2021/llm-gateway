@@ -1,5 +1,7 @@
 package com.llmgateway.config;
 
+import java.net.URI;
+import java.util.Currency;
 import java.util.Set;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Component;
@@ -40,6 +42,8 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
         if ("openai-compatible".equals(embedding.getType())) {
             require(StringUtils.hasText(embedding.getBaseUrl()),
                     "Semantic embedding base-url is required");
+            require(isAbsoluteHttpUri(embedding.getBaseUrl()),
+                    "Semantic embedding base-url must be an absolute HTTP(S) URI");
             require(StringUtils.hasText(embedding.getProvider())
                             && !"local-lexical".equals(embedding.getProvider()),
                     "Semantic embedding provider is required");
@@ -61,7 +65,7 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
             require(Double.isFinite(embedding.getInputPer1k())
                             && embedding.getInputPer1k() >= 0,
                     "Semantic embedding input-per-1k must be finite and non-negative");
-            require(embedding.getCurrency().matches("[A-Z]{3}"),
+            require(isIso4217Currency(embedding.getCurrency()),
                     "Semantic embedding currency must be an ISO 4217 code");
         }
 
@@ -92,6 +96,29 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
                 "Semantic " + name + " circuit-breaker open wait must be positive");
         require(circuitBreaker.getPermittedCallsHalfOpen() > 0,
                 "Semantic " + name + " circuit-breaker half-open calls must be positive");
+    }
+
+    private boolean isAbsoluteHttpUri(String value) {
+        try {
+            URI uri = URI.create(value);
+            return uri.isAbsolute()
+                    && ("http".equalsIgnoreCase(uri.getScheme())
+                            || "https".equalsIgnoreCase(uri.getScheme()))
+                    && StringUtils.hasText(uri.getHost())
+                    && uri.getRawQuery() == null
+                    && uri.getRawFragment() == null;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
+    }
+
+    private boolean isIso4217Currency(String value) {
+        try {
+            Currency.getInstance(value);
+            return true;
+        } catch (IllegalArgumentException error) {
+            return false;
+        }
     }
 
     private void require(boolean condition, String message) {

@@ -30,8 +30,7 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
         this.properties = Objects.requireNonNull(properties, "properties");
         this.guard = Objects.requireNonNull(guard, "guard");
         this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
-        String baseUrl = properties.getBaseUrl().replaceFirst("/+$", "");
-        this.endpoint = URI.create(baseUrl + "/embeddings");
+        this.endpoint = endpoint(properties.getBaseUrl());
         this.webClient = webClientBuilder.clone().build();
     }
 
@@ -188,6 +187,35 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
 
     private Duration elapsed(long startNanos) {
         return Duration.ofNanos(System.nanoTime() - startNanos);
+    }
+
+    private URI endpoint(String configuredBaseUrl) {
+        if (configuredBaseUrl == null || configuredBaseUrl.isBlank()) {
+            throw new EmbeddingClientException(
+                    EmbeddingErrorCategory.CONFIGURATION,
+                    null,
+                    "Embedding provider base URL is required",
+                    null);
+        }
+        try {
+            String baseUrl = configuredBaseUrl.replaceFirst("/+$", "");
+            URI uri = URI.create(baseUrl + "/embeddings");
+            if (!uri.isAbsolute()
+                    || !("http".equalsIgnoreCase(uri.getScheme())
+                            || "https".equalsIgnoreCase(uri.getScheme()))
+                    || uri.getHost() == null
+                    || uri.getRawQuery() != null
+                    || uri.getRawFragment() != null) {
+                throw new IllegalArgumentException("invalid embedding endpoint");
+            }
+            return uri;
+        } catch (IllegalArgumentException error) {
+            throw new EmbeddingClientException(
+                    EmbeddingErrorCategory.CONFIGURATION,
+                    null,
+                    "Embedding provider base URL is invalid",
+                    null);
+        }
     }
 
     private EmbeddingClientException protocol(String message) {

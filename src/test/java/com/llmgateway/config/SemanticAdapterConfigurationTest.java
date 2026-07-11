@@ -14,6 +14,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 
@@ -44,6 +45,7 @@ class SemanticAdapterConfigurationTest {
         contextRunner
                 .withPropertyValues(
                         "gateway.cache.semantic.embedding.type=openai-compatible",
+                        "gateway.cache.semantic.embedding.provider=test-embedding",
                         "gateway.cache.semantic.embedding.base-url=http://localhost:9999/v1",
                         "gateway.cache.semantic.embedding.api-key=test",
                         "gateway.cache.semantic.embedding.model=test-model",
@@ -56,6 +58,24 @@ class SemanticAdapterConfigurationTest {
                     assertThat(context).hasSingleBean(VectorStore.class);
                     assertThat(context.getBean(VectorStore.class))
                             .isInstanceOf(InMemoryVectorStore.class);
+                });
+    }
+
+    @Test
+    void validatesRemoteConfigurationBeforeConstructingAdapter() {
+        contextRunner
+                .withPropertyValues(
+                        "gateway.cache.semantic.embedding.type=openai-compatible",
+                        "gateway.cache.semantic.embedding.provider=test-embedding",
+                        "gateway.cache.semantic.embedding.model=test-model",
+                        "gateway.cache.semantic.embedding.dimensions=2",
+                        "gateway.cache.semantic.embedding.space-id=test-space")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessage("Semantic embedding base-url is required");
                 });
     }
 
@@ -89,6 +109,13 @@ class SemanticAdapterConfigurationTest {
         @Bean
         SemanticEmbeddingTelemetry semanticEmbeddingTelemetry(MeterRegistry meterRegistry) {
             return new SemanticEmbeddingTelemetry(meterRegistry);
+        }
+
+        @Bean
+        @Lazy
+        SemanticCacheConfigurationValidator semanticCacheConfigurationValidator(
+                GatewayProperties properties) {
+            return new SemanticCacheConfigurationValidator(properties);
         }
     }
 }

@@ -59,6 +59,7 @@ public class InMemoryVectorStore implements VectorStore {
             synchronized (namespaceEntries) {
                 removeExpired(namespaceEntries, now);
                 return namespaceEntries.stream()
+                        .filter(entry -> entry.namespaceHash().equals(query.namespaceHash()))
                         .filter(entry -> entry.rendererVersion().equals(query.rendererVersion()))
                         .filter(entry -> entry.embeddingSpace().equals(query.embeddingSpace()))
                         .map(entry -> new ScoredSemanticCacheEntry(

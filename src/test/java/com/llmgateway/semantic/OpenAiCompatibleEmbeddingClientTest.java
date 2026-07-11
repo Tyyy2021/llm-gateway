@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class OpenAiCompatibleEmbeddingClientTest {
 
@@ -37,6 +38,42 @@ class OpenAiCompatibleEmbeddingClientTest {
         if (server != null) {
             server.disposeNow();
         }
+    }
+
+    @Test
+    void rejectsMissingBaseUrlAtConstructionWithoutDereferencingNull() {
+        GatewayProperties properties = properties(
+                1,
+                2,
+                "secret-test-key",
+                Duration.ofSeconds(1));
+        properties.getCache().getSemantic().getEmbedding().setBaseUrl(null);
+
+        assertThatThrownBy(() -> client(properties, new SimpleMeterRegistry()))
+                .isInstanceOf(EmbeddingClientException.class)
+                .satisfies(error -> assertThat(((EmbeddingClientException) error).category())
+                        .isEqualTo(EmbeddingErrorCategory.CONFIGURATION))
+                .hasMessage("Embedding provider base URL is required");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "https://embedding.example.com/v1?region=test",
+            "https://embedding.example.com/v1#fragment"
+    })
+    void rejectsBaseUrlWithQueryOrFragmentAtConstruction(String baseUrl) {
+        GatewayProperties properties = properties(
+                1,
+                2,
+                "secret-test-key",
+                Duration.ofSeconds(1));
+        properties.getCache().getSemantic().getEmbedding().setBaseUrl(baseUrl);
+
+        assertThatThrownBy(() -> client(properties, new SimpleMeterRegistry()))
+                .isInstanceOf(EmbeddingClientException.class)
+                .satisfies(error -> assertThat(((EmbeddingClientException) error).category())
+                        .isEqualTo(EmbeddingErrorCategory.CONFIGURATION))
+                .hasMessage("Embedding provider base URL is invalid");
     }
 
     @Test

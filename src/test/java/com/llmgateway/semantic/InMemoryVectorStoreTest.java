@@ -102,6 +102,34 @@ class InMemoryVectorStoreTest {
     }
 
     @Test
+    void filtersMismatchedNamespaceHashWithinTheSameNamespace() {
+        InMemoryVectorStore store = new InMemoryVectorStore(
+                Clock.fixed(NOW, ZoneOffset.UTC), 100);
+        String namespace = "tenant-a:deepseek-chat";
+        store.upsert(new SemanticCacheEntry(
+                "wrong-hash",
+                namespace,
+                "a".repeat(64),
+                "b".repeat(64),
+                CanonicalPromptRenderer.VERSION,
+                "local-lexical-v1-256-v1",
+                new float[]{1, 0},
+                Map.of("id", "wrong-hash"),
+                NOW,
+                NOW.plusSeconds(60))).block();
+
+        List<ScoredSemanticCacheEntry> results = store.search(new SemanticCacheQuery(
+                namespace,
+                "c".repeat(64),
+                CanonicalPromptRenderer.VERSION,
+                "local-lexical-v1-256-v1",
+                new float[]{1, 0},
+                3)).block();
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
     void entryGaugeTracksReplacementCapacityAndExpiry() {
         MutableClock clock = new MutableClock(NOW);
         SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();

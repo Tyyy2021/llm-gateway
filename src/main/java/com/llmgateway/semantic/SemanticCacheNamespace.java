@@ -13,7 +13,8 @@ public class SemanticCacheNamespace {
 
     public String namespace(GatewayContext context) {
         String tenant = context.apiKey().map(ApiKeyInfo::tenant).orElse("anonymous");
-        return tenant + ":" + context.request().getModel();
+        String model = context.request().getModel();
+        return encode(tenant) + encode(model);
     }
 
     public String namespaceHash(GatewayContext context) {
@@ -28,5 +29,9 @@ public class SemanticCacheNamespace {
         } catch (NoSuchAlgorithmException error) {
             throw new IllegalStateException("SHA-256 is not available", error);
         }
+    }
+
+    private String encode(String value) {
+        return value.length() + ":" + value;
     }
 }

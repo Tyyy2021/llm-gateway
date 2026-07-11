@@ -36,7 +36,8 @@ public class SemanticAdapterConfiguration {
             GatewayProperties properties,
             WebClient.Builder webClientBuilder,
             SemanticDependencyGuard guard,
-            SemanticEmbeddingTelemetry telemetry) {
+            SemanticEmbeddingTelemetry telemetry,
+            SemanticCacheConfigurationValidator validator) {
         return new OpenAiCompatibleEmbeddingClient(
                 webClientBuilder,
                 properties.getCache().getSemantic().getEmbedding(),
