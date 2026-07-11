@@ -22,8 +22,16 @@ class GatewayPropertiesSemanticCacheTest {
         assertThat(semantic.getOnlyWhenTopPBelow()).isEqualTo(0.3);
         assertThat(semantic.isAllowMissingTemperature()).isFalse();
         assertThat(semantic.getEmbedding().getType()).isEqualTo("local-lexical");
+        assertThat(semantic.getEmbedding().getProvider()).isEqualTo("local-lexical");
         assertThat(semantic.getEmbedding().getModel()).isEqualTo("local-lexical-v1");
-        assertThat(semantic.getEmbedding().getTimeout()).isEqualTo(Duration.ofMillis(300));
+        assertThat(semantic.getEmbedding().getDimensions()).isEqualTo(256);
+        assertThat(semantic.getEmbedding().getSpaceId()).isEqualTo("local-lexical-v1-256-v1");
+        assertThat(semantic.getEmbedding().getTimeout()).isEqualTo(Duration.ofSeconds(1));
+        assertThat(semantic.getEmbedding().getInputPer1k()).isNull();
+        assertThat(semantic.getEmbedding().getCurrency()).isNull();
+        assertThat(semantic.getResilience().getEmbedding().getMinimumNumberOfCalls()).isEqualTo(10);
+        assertThat(semantic.getResilience().getEmbedding().getWaitDurationOpen())
+                .isEqualTo(Duration.ofSeconds(30));
         assertThat(semantic.getVectorStore().getType()).isEqualTo("in-memory");
     }
 }
