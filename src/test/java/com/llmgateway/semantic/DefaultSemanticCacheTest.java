@@ -11,8 +11,10 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -73,10 +75,7 @@ class DefaultSemanticCacheTest {
         GatewayProperties properties = properties(true);
         DefaultSemanticCache cache = cache(properties);
         GatewayContext stored = context(request("gateway semantic cache saves model cost"), "tenant-a");
-        stored.providerBackedResponse(true);
-
-        StepVerifier.create(cache.store(stored, GatewayResponse.ok(Map.of("answer", "cached"))))
-                .verifyComplete();
+        populate(cache, stored, Map.of("answer", "cached"));
 
         StepVerifier.create(cache.lookup(context(request("gateway semantic cache saves model cost"), "tenant-a")))
                 .assertNext(lookup -> {
@@ -108,10 +107,7 @@ class DefaultSemanticCacheTest {
         GatewayProperties properties = properties(true);
         DefaultSemanticCache cache = cache(properties);
         GatewayContext stored = context(request("gateway semantic cache saves model cost"), "tenant-a");
-        stored.providerBackedResponse(true);
-
-        StepVerifier.create(cache.store(stored, GatewayResponse.ok(Map.of("answer", "cached"))))
-                .verifyComplete();
+        populate(cache, stored, Map.of("answer", "cached"));
 
         StepVerifier.create(cache.lookup(context(request("weather forecast tomorrow rain"), "tenant-a")))
                 .assertNext(lookup -> {
@@ -123,14 +119,194 @@ class DefaultSemanticCacheTest {
                 .verifyComplete();
     }
 
+    @Test
+    void semanticMissReusesLookupEmbeddingAndRenderingForStore() {
+        CountingPromptRenderer renderer = new CountingPromptRenderer();
+        CountingEmbeddingClient embeddings = new CountingEmbeddingClient();
+        DefaultSemanticCache cache = cache(
+                properties(true),
+                renderer,
+                embeddings,
+                new InMemoryVectorStore(Clock.fixed(NOW, ZoneOffset.UTC), 100));
+        GatewayContext context = context(request("semantic cache"), "tenant-a");
+
+        StepVerifier.create(cache.lookup(context))
+                .assertNext(lookup -> assertThat(lookup.hit()).isFalse())
+                .verifyComplete();
+
+        context.providerBackedResponse(true);
+        StepVerifier.create(cache.store(context, GatewayResponse.ok(Map.of("answer", "provider"))))
+                .verifyComplete();
+
+        assertThat(embeddings.calls).hasValue(1);
+        assertThat(renderer.calls).hasValue(1);
+        assertThat(context.semanticCacheProbe()).isPresent();
+    }
+
+    @Test
+    void missingProbeSkipsStoreWithoutEmbeddingOrRendering() {
+        CountingPromptRenderer renderer = new CountingPromptRenderer();
+        CountingEmbeddingClient embeddings = new CountingEmbeddingClient();
+        RecordingVectorStore vectorStore = new RecordingVectorStore();
+        DefaultSemanticCache cache = cache(properties(true), renderer, embeddings, vectorStore);
+        GatewayContext context = context(request("semantic cache"), "tenant-a");
+        context.providerBackedResponse(true);
+
+        StepVerifier.create(cache.store(context, GatewayResponse.ok(Map.of("answer", "provider"))))
+                .verifyComplete();
+
+        assertThat(embeddings.calls).hasValue(0);
+        assertThat(renderer.calls).hasValue(0);
+        assertThat(vectorStore.upserts).hasValue(0);
+    }
+
+    @Test
+    void incompatibleProbeMetadataSkipsStoreWithoutEmbeddingOrRendering() {
+        GatewayProperties properties = properties(true);
+        CountingPromptRenderer renderer = new CountingPromptRenderer();
+        CountingEmbeddingClient embeddings = new CountingEmbeddingClient();
+        RecordingVectorStore vectorStore = new RecordingVectorStore();
+        DefaultSemanticCache cache = cache(properties, renderer, embeddings, vectorStore);
+        GatewayContext context = context(request("semantic cache"), "tenant-a");
+        SemanticCacheNamespace namespace = new SemanticCacheNamespace();
+        RenderedPrompt rendered = new CanonicalPromptRenderer(new ObjectMapper())
+                .render(context.request());
+        EmbeddingResult embedding = new EmbeddingResult(
+                new float[] {1.0f},
+                "test-provider",
+                "test-model",
+                1,
+                null);
+        String expectedNamespace = namespace.namespace(context);
+        String expectedNamespaceHash = namespace.namespaceHash(context);
+        String expectedSpace = properties.getCache().getSemantic().getEmbedding().getSpaceId();
+        context.providerBackedResponse(true);
+
+        List<SemanticCacheProbe> incompatibleProbes = List.of(
+                new SemanticCacheProbe(
+                        rendered,
+                        "other-tenant:deepseek-chat",
+                        expectedNamespaceHash,
+                        expectedSpace,
+                        embedding),
+                new SemanticCacheProbe(
+                        rendered,
+                        expectedNamespace,
+                        "wrong-namespace-hash",
+                        expectedSpace,
+                        embedding),
+                new SemanticCacheProbe(
+                        new RenderedPrompt("chat-v0", rendered.text(), rendered.hash()),
+                        expectedNamespace,
+                        expectedNamespaceHash,
+                        expectedSpace,
+                        embedding),
+                new SemanticCacheProbe(
+                        rendered,
+                        expectedNamespace,
+                        expectedNamespaceHash,
+                        "other-space",
+                        embedding));
+
+        for (SemanticCacheProbe probe : incompatibleProbes) {
+            context.semanticCacheProbe(probe);
+            StepVerifier.create(cache.store(
+                            context,
+                            GatewayResponse.ok(Map.of("answer", "provider"))))
+                    .verifyComplete();
+        }
+
+        assertThat(embeddings.calls).hasValue(0);
+        assertThat(renderer.calls).hasValue(0);
+        assertThat(vectorStore.upserts).hasValue(0);
+    }
+
+    @Test
+    void requestedModelChangeMakesLookupProbeIncompatibleForStore() {
+        CountingPromptRenderer renderer = new CountingPromptRenderer();
+        CountingEmbeddingClient embeddings = new CountingEmbeddingClient();
+        RecordingVectorStore vectorStore = new RecordingVectorStore();
+        DefaultSemanticCache cache = cache(properties(true), renderer, embeddings, vectorStore);
+        GatewayContext context = context(request("semantic cache"), "tenant-a");
+
+        StepVerifier.create(cache.lookup(context))
+                .assertNext(lookup -> assertThat(lookup.hit()).isFalse())
+                .verifyComplete();
+
+        context.request().setModel("other-model");
+        context.providerBackedResponse(true);
+        StepVerifier.create(cache.store(context, GatewayResponse.ok(Map.of("answer", "provider"))))
+                .verifyComplete();
+
+        assertThat(embeddings.calls).hasValue(1);
+        assertThat(renderer.calls).hasValue(1);
+        assertThat(vectorStore.upserts).hasValue(0);
+    }
+
+    @Test
+    void vectorSearchErrorClearsProbe() {
+        VectorStore failingStore = new VectorStore() {
+            @Override
+            public Mono<List<ScoredSemanticCacheEntry>> search(SemanticCacheQuery query) {
+                return Mono.error(new IllegalStateException("vector unavailable"));
+            }
+
+            @Override
+            public Mono<Void> upsert(SemanticCacheEntry entry) {
+                return Mono.empty();
+            }
+        };
+        GatewayContext context = context(request("semantic cache"), "tenant-a");
+        DefaultSemanticCache cache = cache(
+                properties(true),
+                new CanonicalPromptRenderer(new ObjectMapper()),
+                new LocalLexicalEmbeddingClient(256),
+                failingStore);
+
+        StepVerifier.create(cache.lookup(context))
+                .expectErrorMessage("vector unavailable")
+                .verify();
+
+        assertThat(context.semanticCacheProbe()).isEmpty();
+    }
+
     private DefaultSemanticCache cache(GatewayProperties properties) {
-        return new DefaultSemanticCache(
+        return cache(properties, new LocalLexicalEmbeddingClient(256));
+    }
+
+    private DefaultSemanticCache cache(
+            GatewayProperties properties,
+            EmbeddingClient embeddingClient) {
+        return cache(
                 properties,
                 new CanonicalPromptRenderer(new ObjectMapper()),
-                new LocalLexicalEmbeddingClient(),
-                new InMemoryVectorStore(Clock.fixed(NOW, ZoneOffset.UTC), 100),
+                embeddingClient,
+                new InMemoryVectorStore(Clock.fixed(NOW, ZoneOffset.UTC), 100));
+    }
+
+    private DefaultSemanticCache cache(
+            GatewayProperties properties,
+            CanonicalPromptRenderer renderer,
+            EmbeddingClient embeddingClient,
+            VectorStore vectorStore) {
+        return new DefaultSemanticCache(
+                properties,
+                renderer,
+                embeddingClient,
+                vectorStore,
                 new SemanticCacheNamespace(),
                 Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private void populate(
+            DefaultSemanticCache cache,
+            GatewayContext context,
+            Object responseBody) {
+        SemanticCacheLookup lookup = cache.lookup(context).block();
+        assertThat(lookup).isNotNull();
+        assertThat(lookup.hit()).isFalse();
+        context.providerBackedResponse(true);
+        cache.store(context, GatewayResponse.ok(responseBody)).block();
     }
 
     private GatewayProperties properties(boolean enabled) {
@@ -160,5 +336,45 @@ class DefaultSemanticCacheTest {
         request.setTopP(0.2);
         request.setMessages(List.of(message));
         return request;
+    }
+
+    private static final class CountingEmbeddingClient implements EmbeddingClient {
+        private final AtomicInteger calls = new AtomicInteger();
+        private final LocalLexicalEmbeddingClient delegate = new LocalLexicalEmbeddingClient(256);
+
+        @Override
+        public Mono<EmbeddingResult> embed(String model, String input) {
+            calls.incrementAndGet();
+            return delegate.embed(model, input);
+        }
+    }
+
+    private static final class CountingPromptRenderer extends CanonicalPromptRenderer {
+        private final AtomicInteger calls = new AtomicInteger();
+
+        private CountingPromptRenderer() {
+            super(new ObjectMapper());
+        }
+
+        @Override
+        public RenderedPrompt render(ChatRequest request) {
+            calls.incrementAndGet();
+            return super.render(request);
+        }
+    }
+
+    private static final class RecordingVectorStore implements VectorStore {
+        private final AtomicInteger upserts = new AtomicInteger();
+
+        @Override
+        public Mono<List<ScoredSemanticCacheEntry>> search(SemanticCacheQuery query) {
+            return Mono.just(List.of());
+        }
+
+        @Override
+        public Mono<Void> upsert(SemanticCacheEntry entry) {
+            upserts.incrementAndGet();
+            return Mono.empty();
+        }
     }
 }

@@ -97,6 +97,26 @@ class SemanticCacheStageTest {
     }
 
     @Test
+    void providerErrorAfterSemanticMissDoesNotStore() {
+        TestSemanticCache semanticCache = TestSemanticCache.miss();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, ignored -> {
+                    providerCalls.incrementAndGet();
+                    return Mono.error(new IllegalStateException("provider failed"));
+                }))
+                .expectErrorMessage("provider failed")
+                .verify();
+
+        assertThat(providerCalls).hasValue(1);
+        assertThat(semanticCache.lookupCalls).hasValue(1);
+        assertThat(semanticCache.storeCalls).hasValue(0);
+        assertThat(context.semanticStoreResult()).contains("SKIPPED");
+    }
+
+    @Test
     void recordsSemanticLookupErrorAsBypassResult() {
         TestSemanticCache semanticCache = TestSemanticCache.lookupError();
         SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
