@@ -10,18 +10,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-@Component
 public class InMemoryVectorStore implements VectorStore {
 
     private final Clock clock;
     private final int maxEntriesPerNamespace;
     private final ConcurrentMap<String, List<SemanticCacheEntry>> entries = new ConcurrentHashMap<>();
 
-    @Autowired
     public InMemoryVectorStore(GatewayProperties properties, MeterRegistry meterRegistry) {
         this(
                 Clock.systemUTC(),

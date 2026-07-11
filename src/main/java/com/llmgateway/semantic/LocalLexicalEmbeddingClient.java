@@ -6,10 +6,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-@Component
 public class LocalLexicalEmbeddingClient implements EmbeddingClient {
 
     public static final int DEFAULT_DIMENSIONS = 256;
