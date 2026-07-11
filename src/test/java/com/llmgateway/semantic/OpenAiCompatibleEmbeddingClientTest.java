@@ -1,5 +1,7 @@
 package com.llmgateway.semantic;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.llmgateway.config.GatewayProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +15,8 @@ import reactor.netty.DisposableServer;
 import reactor.netty.http.server.HttpServer;
 import reactor.test.StepVerifier;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,6 +25,8 @@ class OpenAiCompatibleEmbeddingClientTest {
 
     private final AtomicReference<String> body = new AtomicReference<>();
     private final AtomicReference<String> authorization = new AtomicReference<>();
+    private final AtomicReference<String> requestPath = new AtomicReference<>();
+    private final ObjectMapper objectMapper = new ObjectMapper();
     private DisposableServer server;
 
     @AfterEach
@@ -31,11 +37,12 @@ class OpenAiCompatibleEmbeddingClientTest {
     }
 
     @Test
-    void postsOpenAiCompatibleRequestAndReturnsUsage() {
+    void postsOpenAiCompatibleRequestAndReturnsUsage() throws Exception {
         server = HttpServer.create()
                 .port(0)
                 .handle((request, response) -> {
                     authorization.set(request.requestHeaders().get(HttpHeaders.AUTHORIZATION));
+                    requestPath.set(request.uri());
                     return request.receive().aggregate().asString()
                             .doOnNext(body::set)
                             .then(response.status(200)
@@ -59,10 +66,20 @@ class OpenAiCompatibleEmbeddingClientTest {
                 })
                 .verifyComplete();
 
-        assertThat(body.get()).contains("\"model\":\"text-embedding-v4\"")
-                .contains("\"input\":\"hello\"")
-                .contains("\"dimensions\":2")
-                .contains("\"encoding_format\":\"float\"");
+        JsonNode requestJson = objectMapper.readTree(body.get());
+        Set<String> requestFields = new HashSet<>();
+        requestJson.fieldNames().forEachRemaining(requestFields::add);
+
+        assertThat(requestPath).hasValue("/v1/embeddings");
+        assertThat(requestFields).containsExactlyInAnyOrder(
+                "model",
+                "input",
+                "dimensions",
+                "encoding_format");
+        assertThat(requestJson.get("model").textValue()).isEqualTo("text-embedding-v4");
+        assertThat(requestJson.get("input").textValue()).isEqualTo("hello");
+        assertThat(requestJson.get("dimensions").intValue()).isEqualTo(2);
+        assertThat(requestJson.get("encoding_format").textValue()).isEqualTo("float");
         assertThat(authorization).hasValue("Bearer secret-test-key");
     }
 
@@ -97,6 +114,8 @@ class OpenAiCompatibleEmbeddingClientTest {
             "{\"data\":[]}",
             "{\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]},{\"index\":1,\"embedding\":[0.3,0.4]}]}",
             "{\"data\":[{\"index\":1,\"embedding\":[0.1,0.2]}]}",
+            "{\"data\":[{\"embedding\":[0.1,0.2]}]}",
+            "{\"data\":[{\"index\":null,\"embedding\":[0.1,0.2]}]}",
             "{\"data\":[{\"index\":0,\"embedding\":[0.1]}]}",
             "{\"data\":[{\"index\":0,\"embedding\":[0.0,0.0]}]}",
             "{\"model\":\"   \",\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]}]}"

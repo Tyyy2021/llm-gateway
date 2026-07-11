@@ -92,7 +92,10 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
         }
 
         EmbeddingData data = response.data().getFirst();
-        if (data.index() != 0 || data.embedding() == null || data.embedding().isEmpty()) {
+        if (data.index() == null
+                || data.index() != 0
+                || data.embedding() == null
+                || data.embedding().isEmpty()) {
             throw protocol("Embedding response result is invalid");
         }
         if (data.embedding().size() != embedding.getDimensions()) {
@@ -150,7 +153,7 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
             EmbeddingUsage usage) {
     }
 
-    private record EmbeddingData(int index, List<Double> embedding) {
+    private record EmbeddingData(Integer index, List<Double> embedding) {
     }
 
     private record EmbeddingUsage(
