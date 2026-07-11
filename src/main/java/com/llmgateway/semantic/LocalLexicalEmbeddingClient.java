@@ -27,8 +27,11 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
     }
 
     @Override
-    public Mono<float[]> embed(String model, String input) {
-        return Mono.fromSupplier(() -> embed(input));
+    public Mono<EmbeddingResult> embed(String model, String input) {
+        return Mono.fromSupplier(() -> {
+            float[] vector = embed(input);
+            return new EmbeddingResult(vector, "local-lexical", model, vector.length, null);
+        });
     }
 
     public static float cosine(float[] left, float[] right) {

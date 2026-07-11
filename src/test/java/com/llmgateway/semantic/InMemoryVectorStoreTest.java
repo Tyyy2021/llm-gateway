@@ -5,6 +5,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,7 @@ class InMemoryVectorStoreTest {
         store.upsert(entry("tenant-a:deepseek-chat", "a", new float[] {1, 0}, NOW.plusSeconds(60))).block();
         store.upsert(entry("tenant-b:deepseek-chat", "b", new float[] {1, 0}, NOW.plusSeconds(60))).block();
 
-        assertThat(store.search("tenant-a:deepseek-chat", new float[] {1, 0}, 3).block())
+        assertThat(store.search(query("tenant-a:deepseek-chat", new float[] {1, 0}, 3)).block())
                 .extracting(result -> result.entry().id())
                 .containsExactly("a");
     }
@@ -31,7 +32,7 @@ class InMemoryVectorStoreTest {
         store.upsert(entry("tenant-a:deepseek-chat", "expired", new float[] {1, 0}, NOW.minusSeconds(1))).block();
         store.upsert(entry("tenant-a:deepseek-chat", "fresh", new float[] {1, 0}, NOW.plusSeconds(60))).block();
 
-        assertThat(store.search("tenant-a:deepseek-chat", new float[] {1, 0}, 3).block())
+        assertThat(store.search(query("tenant-a:deepseek-chat", new float[] {1, 0}, 3)).block())
                 .extracting(result -> result.entry().id())
                 .containsExactly("fresh");
     }
@@ -43,7 +44,7 @@ class InMemoryVectorStoreTest {
         store.upsert(entry("tenant-a:deepseek-chat", "high", new float[] {1, 0}, NOW.plusSeconds(60))).block();
         store.upsert(entry("tenant-a:deepseek-chat", "medium", new float[] {0.7f, 0.7f}, NOW.plusSeconds(60))).block();
 
-        assertThat(store.search("tenant-a:deepseek-chat", new float[] {1, 0}, 2).block())
+        assertThat(store.search(query("tenant-a:deepseek-chat", new float[] {1, 0}, 2)).block())
                 .extracting(result -> result.entry().id())
                 .containsExactly("high", "medium");
     }
@@ -55,9 +56,49 @@ class InMemoryVectorStoreTest {
         store.upsert(entry("tenant-a:deepseek-chat", "middle", new float[] {1, 0}, NOW.plusSeconds(60), NOW.plusSeconds(1))).block();
         store.upsert(entry("tenant-a:deepseek-chat", "newest", new float[] {1, 0}, NOW.plusSeconds(60), NOW.plusSeconds(2))).block();
 
-        assertThat(store.search("tenant-a:deepseek-chat", new float[] {1, 0}, 10).block())
+        assertThat(store.search(query("tenant-a:deepseek-chat", new float[] {1, 0}, 10)).block())
                 .extracting(result -> result.entry().id())
                 .containsExactly("middle", "newest");
+    }
+
+    @Test
+    void filtersRendererAndEmbeddingSpaceWithinTheSameNamespace() {
+        InMemoryVectorStore store = new InMemoryVectorStore(
+                Clock.fixed(NOW, ZoneOffset.UTC), 100);
+        String namespace = "tenant-a:deepseek-chat";
+        String namespaceHash = "a".repeat(64);
+        store.upsert(new SemanticCacheEntry(
+                "wrong-renderer",
+                namespace,
+                namespaceHash,
+                "b".repeat(64),
+                "chat-v2",
+                "local-lexical-v1-256-v1",
+                new float[]{1, 0},
+                Map.of("id", "wrong-renderer"),
+                NOW,
+                NOW.plusSeconds(60))).block();
+        store.upsert(new SemanticCacheEntry(
+                "wrong-space",
+                namespace,
+                namespaceHash,
+                "c".repeat(64),
+                CanonicalPromptRenderer.VERSION,
+                "other-space",
+                new float[]{1, 0},
+                Map.of("id", "wrong-space"),
+                NOW,
+                NOW.plusSeconds(60))).block();
+
+        List<ScoredSemanticCacheEntry> results = store.search(new SemanticCacheQuery(
+                namespace,
+                namespaceHash,
+                CanonicalPromptRenderer.VERSION,
+                "local-lexical-v1-256-v1",
+                new float[]{1, 0},
+                3)).block();
+
+        assertThat(results).isEmpty();
     }
 
     @Test
@@ -103,15 +144,24 @@ class InMemoryVectorStoreTest {
         return new SemanticCacheEntry(
                 id,
                 namespace,
-                "tenant-a",
-                "deepseek-chat",
+                "namespace-hash",
                 "prompt-hash",
-                "chat-v1",
-                "local-lexical-v1",
+                CanonicalPromptRenderer.VERSION,
+                "local-lexical-v1-256-v1",
                 embedding,
                 Map.of("id", id),
                 createdAt,
                 expiresAt);
+    }
+
+    private SemanticCacheQuery query(String namespace, float[] vector, int topK) {
+        return new SemanticCacheQuery(
+                namespace,
+                "namespace-hash",
+                CanonicalPromptRenderer.VERSION,
+                "local-lexical-v1-256-v1",
+                vector,
+                topK);
     }
 
     private static final class MutableClock extends Clock {

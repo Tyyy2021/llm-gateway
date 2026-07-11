@@ -53,19 +53,32 @@ public class InMemoryVectorStore implements VectorStore {
     }
 
     @Override
-    public Mono<List<ScoredSemanticCacheEntry>> search(String namespace, float[] vector, int topK) {
+    public Mono<List<ScoredSemanticCacheEntry>> search(SemanticCacheQuery query) {
         return Mono.fromSupplier(() -> {
             Instant now = clock.instant();
-            List<SemanticCacheEntry> namespaceEntries = entries.computeIfAbsent(namespace, ignored -> new ArrayList<>());
+            List<SemanticCacheEntry> namespaceEntries = entries.get(query.namespace());
+            if (namespaceEntries == null) {
+                return List.of();
+            }
             synchronized (namespaceEntries) {
                 removeExpired(namespaceEntries, now);
                 return namespaceEntries.stream()
+                        .filter(entry -> entry.rendererVersion().equals(query.rendererVersion()))
+                        .filter(entry -> entry.embeddingSpace().equals(query.embeddingSpace()))
                         .map(entry -> new ScoredSemanticCacheEntry(
-                                entry,
-                                LocalLexicalEmbeddingClient.cosine(vector, entry.embedding())))
+                                new SemanticCacheCandidate(
+                                        entry.id(),
+                                        entry.namespace(),
+                                        entry.namespaceHash(),
+                                        entry.promptHash(),
+                                        entry.rendererVersion(),
+                                        entry.embeddingSpace(),
+                                        entry.responseBody(),
+                                        entry.createdAt()),
+                                LocalLexicalEmbeddingClient.cosine(query.vector(), entry.embedding())))
                         .sorted(Comparator.comparing(ScoredSemanticCacheEntry::similarity).reversed()
                                 .thenComparing(result -> result.entry().createdAt()))
-                        .limit(Math.max(topK, 0))
+                        .limit(query.topK())
                         .toList();
             }
         });

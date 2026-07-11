@@ -2,7 +2,6 @@ package com.llmgateway.semantic;
 
 import com.llmgateway.api.dto.ChatMessage;
 import com.llmgateway.api.dto.ChatRequest;
-import com.llmgateway.auth.ApiKeyInfo;
 import com.llmgateway.config.GatewayProperties;
 import com.llmgateway.pipeline.GatewayContext;
 import com.llmgateway.pipeline.GatewayResponse;
@@ -104,16 +103,27 @@ public class DefaultSemanticCache implements SemanticCache {
     public Mono<SemanticCacheLookup> lookup(GatewayContext context) {
         RenderedPrompt rendered = renderer.render(context.request());
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
+        String cacheNamespace = namespace.namespace(context);
+        String namespaceHash = namespace.namespaceHash(context);
         return embeddingClient.embed(semantic.getEmbedding().getModel(), rendered.text())
-                .flatMap(vector -> vectorStore.search(namespace.namespace(context), vector, semantic.getTopK()))
-                .map(results -> results.stream()
-                        .filter(result -> rendered.version().equals(result.entry().rendererVersion()))
-                        .filter(result -> semantic.getEmbedding().getModel().equals(result.entry().embeddingModel()))
-                        .findFirst()
-                        .map(result -> result.similarity() >= semantic.getThreshold()
-                                ? SemanticCacheLookup.hit(result.entry().responseBody(), result.similarity())
-                                : SemanticCacheLookup.miss(result.similarity()))
-                        .orElseGet(SemanticCacheLookup::miss));
+                .flatMap(embedding -> vectorStore.search(new SemanticCacheQuery(
+                                cacheNamespace,
+                                namespaceHash,
+                                rendered.version(),
+                                embedding.model(),
+                                embedding.vector(),
+                                semantic.getTopK()))
+                        .map(results -> results.stream()
+                                .filter(result -> rendered.version().equals(
+                                        result.entry().rendererVersion()))
+                                .filter(result -> embedding.model().equals(
+                                        result.entry().embeddingSpace()))
+                                .findFirst()
+                                .map(result -> result.similarity() >= semantic.getThreshold()
+                                        ? SemanticCacheLookup.hit(
+                                                result.entry().responseBody(), result.similarity())
+                                        : SemanticCacheLookup.miss(result.similarity()))
+                                .orElseGet(SemanticCacheLookup::miss)));
     }
 
     @Override
@@ -123,19 +133,19 @@ public class DefaultSemanticCache implements SemanticCache {
         }
         RenderedPrompt rendered = renderer.render(context.request());
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
+        Instant createdAt = clock.instant();
         return embeddingClient.embed(semantic.getEmbedding().getModel(), rendered.text())
-                .flatMap(vector -> vectorStore.upsert(new SemanticCacheEntry(
+                .flatMap(embedding -> vectorStore.upsert(new SemanticCacheEntry(
                         rendered.hash(),
                         namespace.namespace(context),
-                        context.apiKey().map(ApiKeyInfo::tenant).orElse("anonymous"),
-                        context.request().getModel(),
+                        namespace.namespaceHash(context),
                         rendered.hash(),
                         rendered.version(),
-                        semantic.getEmbedding().getModel(),
-                        vector,
+                        embedding.model(),
+                        embedding.vector(),
                         response.body(),
-                        Instant.now(clock),
-                        Instant.now(clock).plus(semantic.getTtl()))));
+                        createdAt,
+                        createdAt.plus(semantic.getTtl()))));
     }
 
     private boolean bypass(GatewayContext context, SemanticBypassReason reason) {
