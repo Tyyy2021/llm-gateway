@@ -7,6 +7,40 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SemanticCacheConfigurationValidatorTest {
 
     @Test
+    void openAiCompatibleEmbeddingRequiresExplicitProvider() {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getEmbedding().setProvider("local-lexical");
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties)
+                .afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic embedding provider is required");
+    }
+
+    @Test
+    void openAiCompatibleEmbeddingRequiresExplicitModel() {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getEmbedding().setModel("local-lexical-v1");
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties)
+                .afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic embedding model is required");
+    }
+
+    @Test
+    void openAiCompatibleEmbeddingRequiresExplicitSpaceId() {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getEmbedding()
+                .setSpaceId("local-lexical-v1-256-v1");
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties)
+                .afterPropertiesSet())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic embedding space-id is required");
+    }
+
+    @Test
     void enabledOpenAiEmbeddingRequiresApiKeyAndSpace() {
         GatewayProperties properties = validProperties();
         properties.getCache().getSemantic().getEmbedding().setApiKey("");

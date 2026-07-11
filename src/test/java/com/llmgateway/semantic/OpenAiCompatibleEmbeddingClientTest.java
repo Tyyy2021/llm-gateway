@@ -131,6 +131,51 @@ class OpenAiCompatibleEmbeddingClientTest {
     }
 
     @Test
+    void acceptsTinyNonZeroFiniteVector() {
+        String json = """
+                {"data":[{"index":0,"embedding":[1.0e-30,-1.0e-30]}]}
+                """;
+
+        StepVerifier.create(clientReturning(200, json)
+                        .embed("text-embedding-v4", "hello"))
+                .assertNext(result -> assertThat(result.vector())
+                        .containsExactly(1.0e-30f, -1.0e-30f))
+                .verifyComplete();
+    }
+
+    @Test
+    void acceptsLargeFiniteVector() {
+        String json = """
+                {"data":[{"index":0,"embedding":[3.0e38,-3.0e38]}]}
+                """;
+
+        StepVerifier.create(clientReturning(200, json)
+                        .embed("text-embedding-v4", "hello"))
+                .assertNext(result -> assertThat(result.vector())
+                        .containsExactly(3.0e38f, -3.0e38f))
+                .verifyComplete();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"model\":\"secret-response-marker\",\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]}],\"usage\":{\"prompt_tokens\":-1,\"total_tokens\":7}}",
+            "{\"model\":\"secret-response-marker\",\"data\":[{\"index\":0,\"embedding\":[0.1,0.2]}],\"usage\":{\"prompt_tokens\":7,\"total_tokens\":-1}}"
+    })
+    void rejectsNegativeTokenUsageWithoutLeakingPayload(String json) {
+        StepVerifier.create(clientReturning(200, json)
+                        .embed("text-embedding-v4", "sensitive-input"))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(EmbeddingClientException.class);
+                    EmbeddingClientException exception = (EmbeddingClientException) error;
+                    assertThat(exception.category()).isEqualTo(EmbeddingErrorCategory.PROTOCOL);
+                    assertThat(exception.getMessage())
+                            .doesNotContain("secret-response-marker")
+                            .doesNotContain("sensitive-input");
+                })
+                .verify();
+    }
+
+    @Test
     void fallsBackToTotalTokens() {
         String json = """
                 {"data":[{"index":0,"embedding":[0.1,0.2]}],
@@ -223,6 +268,56 @@ class OpenAiCompatibleEmbeddingClientTest {
         assertThat(requests).hasValue(1);
     }
 
+    @Test
+    void openCircuitStopsHttpRequestsAndRecordsCircuitOpenOutcome() {
+        AtomicInteger requests = new AtomicInteger();
+        server = HttpServer.create()
+                .port(0)
+                .handle((request, response) -> {
+                    requests.incrementAndGet();
+                    return response.status(500)
+                            .header("Content-Type", "application/json")
+                            .sendString(Mono.just("{\"error\":\"unavailable\"}"))
+                            .then();
+                })
+                .bindNow();
+        GatewayProperties properties = properties(
+                server.port(),
+                2,
+                "secret-test-key",
+                Duration.ofSeconds(1));
+        GatewayProperties.SemanticCircuitBreaker circuitBreaker = properties.getCache()
+                .getSemantic()
+                .getResilience()
+                .getEmbedding();
+        circuitBreaker.setSlidingWindowSize(2);
+        circuitBreaker.setMinimumNumberOfCalls(2);
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        OpenAiCompatibleEmbeddingClient client = client(properties, registry);
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            StepVerifier.create(client.embed("text-embedding-v4", "hello"))
+                    .expectErrorMatches(error -> error instanceof EmbeddingClientException exception
+                            && exception.category() == EmbeddingErrorCategory.SERVER)
+                    .verify();
+        }
+        assertThat(requests).hasValue(2);
+
+        StepVerifier.create(client.embed("text-embedding-v4", "hello"))
+                .expectErrorMatches(error -> error instanceof SemanticDependencyException exception
+                        && exception.failure() == SemanticDependencyFailure.CIRCUIT_OPEN)
+                .verify();
+
+        assertThat(requests).hasValue(2);
+        assertThat(registry.get("gateway.semantic.embedding.requests")
+                .tags(
+                        "provider", "bailian",
+                        "model", "text-embedding-v4",
+                        "outcome", "circuit_open")
+                .counter()
+                .count()).isEqualTo(1);
+    }
+
     private OpenAiCompatibleEmbeddingClient clientReturning(int status, String responseBody) {
         server = HttpServer.create()
                 .port(0)
@@ -243,6 +338,16 @@ class OpenAiCompatibleEmbeddingClientTest {
             int dimensions,
             String apiKey,
             Duration timeout) {
+        return client(
+                properties(port, dimensions, apiKey, timeout),
+                new SimpleMeterRegistry());
+    }
+
+    private GatewayProperties properties(
+            int port,
+            int dimensions,
+            String apiKey,
+            Duration timeout) {
         GatewayProperties properties = new GatewayProperties();
         GatewayProperties.SemanticEmbedding embedding =
                 properties.getCache().getSemantic().getEmbedding();
@@ -254,7 +359,14 @@ class OpenAiCompatibleEmbeddingClientTest {
         embedding.setDimensions(dimensions);
         embedding.setSpaceId("qwen-text-embedding-v4-" + dimensions + "-v1");
         embedding.setTimeout(timeout);
-        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        return properties;
+    }
+
+    private OpenAiCompatibleEmbeddingClient client(
+            GatewayProperties properties,
+            SimpleMeterRegistry registry) {
+        GatewayProperties.SemanticEmbedding embedding =
+                properties.getCache().getSemantic().getEmbedding();
         return new OpenAiCompatibleEmbeddingClient(
                 WebClient.builder(),
                 embedding,

@@ -149,17 +149,23 @@ public class OpenAiCompatibleEmbeddingClient implements EmbeddingClient {
             if (!Float.isFinite(vector[index])) {
                 throw protocol("Embedding response contains a non-finite float value");
             }
-            normSquared += vector[index] * vector[index];
+            normSquared += (double) vector[index] * vector[index];
         }
         if (normSquared == 0) {
             throw protocol("Embedding response contains a zero vector");
         }
 
-        Long promptTokens = response.usage() == null
+        EmbeddingUsage usage = response.usage();
+        if (usage != null
+                && ((usage.promptTokens() != null && usage.promptTokens() < 0)
+                        || (usage.totalTokens() != null && usage.totalTokens() < 0))) {
+            throw protocol("Embedding response token usage must be non-negative");
+        }
+        Long promptTokens = usage == null
                 ? null
-                : response.usage().promptTokens() != null
-                        ? response.usage().promptTokens()
-                        : response.usage().totalTokens();
+                : usage.promptTokens() != null
+                        ? usage.promptTokens()
+                        : usage.totalTokens();
         return new EmbeddingResult(
                 vector,
                 properties.getProvider(),

@@ -40,8 +40,13 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
         if ("openai-compatible".equals(embedding.getType())) {
             require(StringUtils.hasText(embedding.getBaseUrl()),
                     "Semantic embedding base-url is required");
-            require(StringUtils.hasText(embedding.getProvider()),
+            require(StringUtils.hasText(embedding.getProvider())
+                            && !"local-lexical".equals(embedding.getProvider()),
                     "Semantic embedding provider is required");
+            require(!"local-lexical-v1".equals(embedding.getModel()),
+                    "Semantic embedding model is required");
+            require(!"local-lexical-v1-256-v1".equals(embedding.getSpaceId()),
+                    "Semantic embedding space-id is required");
             if (semantic.isEnabled()) {
                 require(StringUtils.hasText(embedding.getApiKey()),
                         "Semantic embedding api-key is required");

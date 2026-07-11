@@ -38,9 +38,9 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
         double rightNorm = 0;
         int dimensions = Math.min(left.length, right.length);
         for (int i = 0; i < dimensions; i++) {
-            dot += left[i] * right[i];
-            leftNorm += left[i] * left[i];
-            rightNorm += right[i] * right[i];
+            dot += (double) left[i] * right[i];
+            leftNorm += (double) left[i] * left[i];
+            rightNorm += (double) right[i] * right[i];
         }
         if (leftNorm == 0 || rightNorm == 0) {
             return 0.0f;
@@ -67,7 +67,7 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
     private void normalize(float[] vector) {
         double sum = 0;
         for (float value : vector) {
-            sum += value * value;
+            sum += (double) value * value;
         }
         if (sum == 0) {
             return;

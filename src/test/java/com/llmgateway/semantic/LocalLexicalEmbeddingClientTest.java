@@ -40,10 +40,17 @@ class LocalLexicalEmbeddingClientTest {
         assertThat(norm(vector)).isEqualTo(0.0f);
     }
 
+    @Test
+    void cosinePreservesTinyFiniteValues() {
+        float[] vector = {1.0e-30f, -1.0e-30f};
+
+        assertThat(LocalLexicalEmbeddingClient.cosine(vector, vector)).isEqualTo(1.0f);
+    }
+
     private float norm(float[] vector) {
         double sum = 0;
         for (float value : vector) {
-            sum += value * value;
+            sum += (double) value * value;
         }
         return (float) Math.sqrt(sum);
     }
