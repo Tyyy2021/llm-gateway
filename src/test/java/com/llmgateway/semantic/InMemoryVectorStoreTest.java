@@ -1,7 +1,9 @@
 package com.llmgateway.semantic;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -58,6 +60,36 @@ class InMemoryVectorStoreTest {
                 .containsExactly("middle", "newest");
     }
 
+    @Test
+    void entryGaugeTracksReplacementCapacityAndExpiry() {
+        MutableClock clock = new MutableClock(NOW);
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        InMemoryVectorStore store = new InMemoryVectorStore(
+                clock,
+                2,
+                meterRegistry,
+                "tenant");
+
+        store.upsert(entry("tenant-a:deepseek-chat", "a", new float[] {1, 0}, NOW.plusSeconds(10))).block();
+        store.upsert(entry("tenant-a:deepseek-chat", "b", new float[] {1, 0}, NOW.plusSeconds(10))).block();
+        assertThat(meterRegistry.get("gateway.semantic.cache.entries")
+                .tag("namespace_scope", "tenant")
+                .gauge()
+                .value()).isEqualTo(2.0);
+
+        store.upsert(entry("tenant-a:deepseek-chat", "b", new float[] {0, 1}, NOW.plusSeconds(10))).block();
+        store.upsert(entry(
+                "tenant-a:deepseek-chat",
+                "c",
+                new float[] {1, 0},
+                NOW.plusSeconds(10),
+                NOW.plusSeconds(1))).block();
+        assertThat(meterRegistry.get("gateway.semantic.cache.entries").gauge().value()).isEqualTo(2.0);
+
+        clock.advanceSeconds(11);
+        assertThat(meterRegistry.get("gateway.semantic.cache.entries").gauge().value()).isZero();
+    }
+
     private SemanticCacheEntry entry(String namespace, String id, float[] embedding, Instant expiresAt) {
         return entry(namespace, id, embedding, expiresAt, NOW);
     }
@@ -80,5 +112,32 @@ class InMemoryVectorStoreTest {
                 Map.of("id", id),
                 createdAt,
                 expiresAt);
+    }
+
+    private static final class MutableClock extends Clock {
+        private Instant instant;
+
+        private MutableClock(Instant instant) {
+            this.instant = instant;
+        }
+
+        void advanceSeconds(long seconds) {
+            instant = instant.plusSeconds(seconds);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return instant;
+        }
     }
 }

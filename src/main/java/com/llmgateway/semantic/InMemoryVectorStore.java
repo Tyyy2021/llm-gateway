@@ -1,5 +1,8 @@
 package com.llmgateway.semantic;
 
+import com.llmgateway.config.GatewayProperties;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -7,6 +10,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
@@ -17,13 +21,35 @@ public class InMemoryVectorStore implements VectorStore {
     private final int maxEntriesPerNamespace;
     private final ConcurrentMap<String, List<SemanticCacheEntry>> entries = new ConcurrentHashMap<>();
 
-    public InMemoryVectorStore() {
-        this(Clock.systemUTC(), 10_000);
+    @Autowired
+    public InMemoryVectorStore(GatewayProperties properties, MeterRegistry meterRegistry) {
+        this(
+                Clock.systemUTC(),
+                properties.getCache().getSemantic().getMaxEntriesPerNamespace(),
+                meterRegistry,
+                properties.getCache().getSemantic().getNamespaceScope());
     }
 
-    public InMemoryVectorStore(Clock clock, int maxEntriesPerNamespace) {
+    InMemoryVectorStore(Clock clock, int maxEntriesPerNamespace) {
+        this(clock, maxEntriesPerNamespace, null, null);
+    }
+
+    InMemoryVectorStore(
+            Clock clock,
+            int maxEntriesPerNamespace,
+            MeterRegistry meterRegistry,
+            String namespaceScope) {
         this.clock = clock;
         this.maxEntriesPerNamespace = maxEntriesPerNamespace;
+        if (meterRegistry != null) {
+            Gauge.builder(
+                            "gateway.semantic.cache.entries",
+                            this,
+                            InMemoryVectorStore::liveEntryCount)
+                    .description("Live entries in the local semantic vector store")
+                    .tag("namespace_scope", namespaceScope)
+                    .register(meterRegistry);
+        }
     }
 
     @Override
@@ -32,7 +58,7 @@ public class InMemoryVectorStore implements VectorStore {
             Instant now = clock.instant();
             List<SemanticCacheEntry> namespaceEntries = entries.computeIfAbsent(namespace, ignored -> new ArrayList<>());
             synchronized (namespaceEntries) {
-                namespaceEntries.removeIf(entry -> !entry.expiresAt().isAfter(now));
+                removeExpired(namespaceEntries, now);
                 return namespaceEntries.stream()
                         .map(entry -> new ScoredSemanticCacheEntry(
                                 entry,
@@ -51,8 +77,8 @@ public class InMemoryVectorStore implements VectorStore {
             Instant now = clock.instant();
             List<SemanticCacheEntry> namespaceEntries = entries.computeIfAbsent(entry.namespace(), ignored -> new ArrayList<>());
             synchronized (namespaceEntries) {
-                namespaceEntries.removeIf(existing -> !existing.expiresAt().isAfter(now)
-                        || existing.id().equals(entry.id()));
+                removeExpired(namespaceEntries, now);
+                namespaceEntries.removeIf(existing -> existing.id().equals(entry.id()));
                 namespaceEntries.add(entry);
                 namespaceEntries.sort(Comparator.comparing(SemanticCacheEntry::createdAt));
                 while (namespaceEntries.size() > maxEntriesPerNamespace) {
@@ -60,5 +86,21 @@ public class InMemoryVectorStore implements VectorStore {
                 }
             }
         });
+    }
+
+    private double liveEntryCount() {
+        Instant now = clock.instant();
+        long total = 0;
+        for (List<SemanticCacheEntry> namespaceEntries : entries.values()) {
+            synchronized (namespaceEntries) {
+                removeExpired(namespaceEntries, now);
+                total += namespaceEntries.size();
+            }
+        }
+        return total;
+    }
+
+    private void removeExpired(List<SemanticCacheEntry> namespaceEntries, Instant now) {
+        namespaceEntries.removeIf(entry -> !entry.expiresAt().isAfter(now));
     }
 }

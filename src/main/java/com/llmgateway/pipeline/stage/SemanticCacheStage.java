@@ -8,8 +8,10 @@ import com.llmgateway.pipeline.GatewayStage;
 import com.llmgateway.semantic.SemanticBypassReason;
 import com.llmgateway.semantic.SemanticCache;
 import com.llmgateway.semantic.SemanticCacheLookup;
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
+import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
@@ -77,6 +79,9 @@ public class SemanticCacheStage implements GatewayStage {
             return chain.next(context);
         }
         SemanticCacheLookup lookup = signal.get();
+        if (lookup != null) {
+            recordSimilarity(context, lookup);
+        }
         if (lookup != null && lookup.hit()) {
             context.cacheStatus(CacheStatuses.SEMANTIC_HIT);
             context.semanticCacheStatus("HIT");
@@ -138,11 +143,24 @@ public class SemanticCacheStage implements GatewayStage {
         recordDuration("gateway.semantic.cache.store.duration", context, result, startNanos);
     }
 
+    private void recordSimilarity(GatewayContext context, SemanticCacheLookup lookup) {
+        if (lookup.similarity() == null) {
+            return;
+        }
+        DistributionSummary.builder("gateway.semantic.cache.similarity")
+                .description("Best semantic cache candidate cosine similarity")
+                .tag("model", context.request().getModel())
+                .tag("result", lookup.hit() ? "hit" : "miss")
+                .register(meterRegistry)
+                .record(lookup.similarity());
+    }
+
     private void recordDuration(String name, GatewayContext context, String result, long startNanos) {
-        meterRegistry.timer(
-                        name,
-                        "model", context.request().getModel(),
-                        "result", result)
+        Timer.builder(name)
+                .publishPercentileHistogram()
+                .tag("model", context.request().getModel())
+                .tag("result", result)
+                .register(meterRegistry)
                 .record(Duration.ofNanos(System.nanoTime() - startNanos));
     }
 }

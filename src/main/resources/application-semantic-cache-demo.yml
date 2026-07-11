@@ -1,0 +1,51 @@
+gateway:
+  auth:
+    api-keys:
+      - id: dev-key
+        tenant: local-dev
+        key-hash: dd64f65d484c1e9f334aa12360b5cc4e19690e003743d31d2b4ee2bbc24010cc
+        enabled: true
+        rate-qps: 500
+        burst: 1000
+      - id: other-demo-key
+        tenant: other-demo
+        key-hash: a1a5d0a069cd1b7701cd7f8fa34fba59d247068d26e8b23f97241b0775b80388
+        enabled: true
+        rate-qps: 500
+        burst: 1000
+  cache:
+    exact:
+      enabled: true
+      ttl: 30m
+      only-when-temperature-below: 0.3
+      only-when-top-p-below: 0.3
+      allow-missing-temperature: false
+    semantic:
+      enabled: true
+      ttl: 30m
+      threshold: 0.99
+      top-k: 3
+      max-entries-per-namespace: 1000
+      namespace-scope: tenant
+      only-when-temperature-below: 0.3
+      only-when-top-p-below: 0.3
+      allow-missing-temperature: false
+      embedding:
+        type: local-lexical
+        model: local-lexical-v1
+        timeout: 300ms
+      vector-store:
+        type: in-memory
+  providers:
+    - name: mock-semantic
+      type: mock
+      enabled: true
+      base-url: http://mock.local
+      mock-delay: 50ms
+      mock-response: semantic-cache-demo
+      models:
+        - deepseek-chat
+      pricing:
+        deepseek-chat:
+          input-per-1k: 0.001
+          output-per-1k: 0.002

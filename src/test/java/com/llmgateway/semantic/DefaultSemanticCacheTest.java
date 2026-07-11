@@ -87,13 +87,19 @@ class DefaultSemanticCacheTest {
                 .verifyComplete();
 
         StepVerifier.create(cache.lookup(context(request("gateway semantic cache saves model cost"), "tenant-b")))
-                .assertNext(lookup -> assertThat(lookup.hit()).isFalse())
+                .assertNext(lookup -> {
+                    assertThat(lookup.hit()).isFalse();
+                    assertThat(lookup.similarity()).isNull();
+                })
                 .verifyComplete();
 
         ChatRequest otherModel = request("gateway semantic cache saves model cost");
         otherModel.setModel("other-model");
         StepVerifier.create(cache.lookup(context(otherModel, "tenant-a")))
-                .assertNext(lookup -> assertThat(lookup.hit()).isFalse())
+                .assertNext(lookup -> {
+                    assertThat(lookup.hit()).isFalse();
+                    assertThat(lookup.similarity()).isNull();
+                })
                 .verifyComplete();
     }
 
@@ -108,7 +114,12 @@ class DefaultSemanticCacheTest {
                 .verifyComplete();
 
         StepVerifier.create(cache.lookup(context(request("weather forecast tomorrow rain"), "tenant-a")))
-                .assertNext(lookup -> assertThat(lookup.hit()).isFalse())
+                .assertNext(lookup -> {
+                    assertThat(lookup.hit()).isFalse();
+                    assertThat(lookup.cached()).isNull();
+                    assertThat(lookup.similarity()).isNotNull();
+                    assertThat(lookup.similarity()).isLessThan(0.95f);
+                })
                 .verifyComplete();
     }
 

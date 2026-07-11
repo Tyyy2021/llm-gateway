@@ -20,6 +20,7 @@ import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.data.Offset.offset;
 
 class SemanticCacheStageTest {
 
@@ -161,6 +162,36 @@ class SemanticCacheStageTest {
                 .tags("model", "deepseek-chat", "result", "success")
                 .timer()
                 .count()).isEqualTo(1);
+    }
+
+    @Test
+    void recordsSimilarityForHitsAndBelowThresholdMisses() {
+        SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
+        SemanticCacheStage hitStage = new SemanticCacheStage(
+                TestSemanticCache.hit(Map.of("answer", "cached"), 0.99f),
+                meterRegistry);
+        SemanticCacheStage missStage = new SemanticCacheStage(
+                TestSemanticCache.miss(0.72f),
+                meterRegistry);
+
+        StepVerifier.create(hitStage.handle(context(), providerChain(new AtomicInteger())))
+                .expectNextCount(1)
+                .verifyComplete();
+        StepVerifier.create(missStage.handle(context(), providerChain(new AtomicInteger())))
+                .expectNextCount(1)
+                .verifyComplete();
+
+        var hitSummary = meterRegistry.find("gateway.semantic.cache.similarity")
+                .tags("model", "deepseek-chat", "result", "hit")
+                .summary();
+        var missSummary = meterRegistry.find("gateway.semantic.cache.similarity")
+                .tags("model", "deepseek-chat", "result", "miss")
+                .summary();
+
+        assertThat(hitSummary).isNotNull();
+        assertThat(missSummary).isNotNull();
+        assertThat(hitSummary.totalAmount()).isCloseTo(0.99, offset(0.0001));
+        assertThat(missSummary.totalAmount()).isCloseTo(0.72, offset(0.0001));
     }
 
     @Test
@@ -367,11 +398,27 @@ class SemanticCacheStageTest {
         }
 
         static TestSemanticCache hit(Object cached) {
-            return new TestSemanticCache(true, null, Mono.just(SemanticCacheLookup.hit(cached, 1.0f)), false);
+            return hit(cached, 1.0f);
+        }
+
+        static TestSemanticCache hit(Object cached, float similarity) {
+            return new TestSemanticCache(
+                    true,
+                    null,
+                    Mono.just(SemanticCacheLookup.hit(cached, similarity)),
+                    false);
         }
 
         static TestSemanticCache miss() {
             return new TestSemanticCache(true, null, Mono.just(SemanticCacheLookup.miss()), false);
+        }
+
+        static TestSemanticCache miss(float similarity) {
+            return new TestSemanticCache(
+                    true,
+                    null,
+                    Mono.just(SemanticCacheLookup.miss(similarity)),
+                    false);
         }
 
         static TestSemanticCache lookupError() {

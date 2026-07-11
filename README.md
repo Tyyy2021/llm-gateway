@@ -26,6 +26,17 @@ M1 foundation is implemented:
 - SSE streaming relay for `stream=true`
 - Stream fallback only before the first upstream chunk is emitted
 
+M3 semantic-cache stages S1 through S4 are implemented:
+
+- Deterministic prompt rendering, local lexical embeddings, and an in-memory vector store
+- Tenant- and model-scoped lookup with TTL, similarity threshold, and conservative eligibility gates
+- Exact-miss semantic lookup, provider write-through, and fail-open behavior
+- Actual-versus-saved cost semantics for provider calls and semantic hits
+- Semantic decisions, lookup histograms, similarity summaries, entry gauge, logs, and response headers
+- A no-external-key demo profile, contract benchmark, checked-in report, and Grafana panels
+
+M3-S5 production embedding and vector-store adapters remain follow-up work.
+
 ## Run
 
 ```bash
@@ -58,11 +69,12 @@ The compose file can also start Prometheus and Grafana. Prometheus scrapes the g
 docker compose up -d redis prometheus grafana
 ```
 
-Grafana is available at `http://localhost:3000` with `admin` / `admin`. The provisioned `LLM Gateway Overview` dashboard shows throughput, latency, cache hit/miss, token accounting, actual cost, saved cost, fallback/retry counts, routing decisions, stream latency, and circuit-breaker state.
+Grafana is available at `http://localhost:3000` with `admin` / `admin`. The provisioned `LLM Gateway Overview` dashboard shows throughput, latency, exact and semantic cache decisions, semantic lookup latency and similarity, token accounting, actual cost, saved cost, fallback/retry counts, routing decisions, stream latency, and circuit-breaker state.
 
 ## Design Docs
 
 - Semantic cache design: `docs/design/semantic-cache-design.md`
+- Semantic cache S4 design: `docs/superpowers/specs/2026-07-11-semantic-cache-s4-design.md`
 
 ## Verify
 
@@ -126,6 +138,54 @@ scripts/benchmark-cache-cost.sh --requests 200 --concurrency 20
 Use `docs/performance/benchmark-report-template.md` to copy stable numbers into a resume-ready report.
 The latest checked-in local cache/cost report is `docs/performance/latest-cache-cost-report.md`.
 The single-flight stampede-protection smoke report is `docs/performance/single-flight-smoke-report.md`.
+
+## Semantic Cache Demo
+
+The `semantic-cache-demo` profile uses a priced mock provider, local lexical embeddings, and an in-memory vector store. It keeps exact cache enabled to prove that two distinct exact keys can still produce a semantic hit. No external model or embedding API key is required.
+
+```bash
+docker compose up -d redis prometheus grafana
+mvn spring-boot:run -Dspring-boot.run.profiles=semantic-cache-demo
+```
+
+In another terminal, send two prompts with identical lexical tokens but different punctuation. A unique repeated token prevents entries from earlier runs from matching the seed request.
+
+```bash
+RUN_TOKEN="demo$(date +%s)"
+PROMPT_A="semantic cache evidence $RUN_TOKEN $RUN_TOKEN $RUN_TOKEN $RUN_TOKEN."
+PROMPT_B="semantic cache evidence $RUN_TOKEN $RUN_TOKEN $RUN_TOKEN $RUN_TOKEN!"
+
+for PROMPT in "$PROMPT_A" "$PROMPT_B"; do
+  curl -s -D - -o /dev/null -X POST http://localhost:8080/v1/chat/completions \
+    -H 'Authorization: Bearer gw_test_key' \
+    -H 'Content-Type: application/json' \
+    -d "{\"model\":\"deepseek-chat\",\"temperature\":0.2,\"top_p\":0.2,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT\"}]}" \
+    | grep -Ei 'x-gateway-(cache|semantic-cache|served-by|provider)'
+done
+```
+
+The first request should report `SEMANTIC_MISS` and `served-by: provider`. The second should report `SEMANTIC_HIT` and `served-by: cache`, without an `x-gateway-provider` header. Explicit cache bypass returns to the provider:
+
+```bash
+curl -s -D - -o /dev/null -X POST http://localhost:8080/v1/chat/completions \
+  -H 'Authorization: Bearer gw_test_key' \
+  -H 'Content-Type: application/json' \
+  -H 'x-gateway-cache: off' \
+  -d "{\"model\":\"deepseek-chat\",\"temperature\":0.2,\"top_p\":0.2,\"messages\":[{\"role\":\"user\",\"content\":\"$PROMPT_B\"}]}" \
+  | grep -Ei 'x-gateway-(cache|semantic-cache|served-by|provider)'
+```
+
+The profile also defines `gw_other_test_key` in a separate tenant for isolation checks. Local lexical embeddings are deterministic demo infrastructure, not a production semantic model.
+
+## Semantic Cache Benchmark
+
+The dedicated benchmark validates response-header contracts, tenant and eligibility controls, latency, throughput, actual cost, saved cost, similarity observations, and the local entry gauge.
+
+```bash
+scripts/benchmark-semantic-cache.sh --requests 200 --concurrency 20
+```
+
+Raw requests, before/after metrics, curl errors, and a generated Markdown report are written under `benchmark-results/`. The latest checked-in run is `docs/performance/latest-semantic-cache-report.md`.
 
 ## Fallback Demo
 

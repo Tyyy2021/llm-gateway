@@ -109,9 +109,10 @@ public class DefaultSemanticCache implements SemanticCache {
                 .map(results -> results.stream()
                         .filter(result -> rendered.version().equals(result.entry().rendererVersion()))
                         .filter(result -> semantic.getEmbedding().getModel().equals(result.entry().embeddingModel()))
-                        .filter(result -> result.similarity() >= semantic.getThreshold())
                         .findFirst()
-                        .map(result -> SemanticCacheLookup.hit(result.entry().responseBody(), result.similarity()))
+                        .map(result -> result.similarity() >= semantic.getThreshold()
+                                ? SemanticCacheLookup.hit(result.entry().responseBody(), result.similarity())
+                                : SemanticCacheLookup.miss(result.similarity()))
                         .orElseGet(SemanticCacheLookup::miss));
     }
 

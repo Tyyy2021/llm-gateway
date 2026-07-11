@@ -1,7 +1,7 @@
 # Semantic Cache Design
 
 Date: 2026-07-02
-Status: design ready, implementation pending
+Status: M3-S1 through M3-S4 implemented; M3-S5 pending
 Milestone: M3 cache depth
 
 ## Context
@@ -427,12 +427,16 @@ Benchmark and demo:
 
 ### M3-S1: Semantic Cache Interfaces and Local Store
 
+Status: complete.
+
 - Add `SemanticCache`, `EmbeddingClient`, `VectorStore`, and renderer interfaces.
 - Add local lexical embedding and in-memory vector store.
 - Add config properties.
 - Add unit tests for gates, renderer, namespace, and vector store.
 
 ### M3-S2: Pipeline Integration
+
+Status: complete.
 
 - Add `SemanticCacheStage @Order(300)`.
 - Integrate semantic hit, miss, and bypass statuses.
@@ -441,6 +445,8 @@ Benchmark and demo:
 
 ### M3-S3: Cost and Observability Integration
 
+Status: complete.
+
 - Treat `SEMANTIC_HIT` as saved cost.
 - Update provider tag logic to report semantic hits as `cache`.
 - Add semantic metrics.
@@ -448,12 +454,16 @@ Benchmark and demo:
 
 ### M3-S4: Demo and Evidence
 
+Status: complete.
+
 - Add `semantic-cache-demo` profile.
 - Add README instructions.
 - Add benchmark/report output under `docs/performance`.
 - Update Grafana dashboard after metric names are stable.
 
 ### M3-S5: Production Adapter Design
+
+Status: pending.
 
 - Add design notes for real embedding providers and vector databases.
 - Keep this as a follow-up unless the project needs production vector storage before resume submission.
