@@ -2,7 +2,7 @@
 
 **Date:** 2026-07-12
 
-**Status:** 待用户书面复核
+**Status:** 用户已批准
 
 **Scope:** 修复 `aabdc98..a6b323b` 双 Review 确认的问题，不扩展 S5C 功能
 
@@ -95,7 +95,7 @@ String tagSeparator;
 boolean caseSensitive;
 ```
 
-`RedisIndexInfoParser` 从 `FT.INFO attributes` 解析 `SEPARATOR` 与 `CASESENSITIVE`。`RedisVectorIndexManager.requireTag()` 必须同时校验：
+`RedisIndexInfoParser` 从 `FT.INFO attributes` 解析 `SEPARATOR`，并从 `flags` 数组识别 `CASESENSITIVE`。固定镜像的实际 RESP3/JSON 形态为 `"flags":["CASESENSITIVE"]`。`RedisVectorIndexManager.requireTag()` 必须同时校验：
 
 - `type == TAG`；
 - `tagSeparator == ","`；
