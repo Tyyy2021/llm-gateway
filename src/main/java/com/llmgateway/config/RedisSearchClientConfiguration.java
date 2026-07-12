@@ -1,6 +1,7 @@
 package com.llmgateway.config;
 
 import com.llmgateway.semantic.redis.LettuceRedisSearchConnection;
+import com.llmgateway.semantic.redis.RedisSearchReactiveCommands;
 import io.lettuce.core.RedisURI;
 import java.time.Duration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -27,6 +28,12 @@ public class RedisSearchClientConfiguration {
     @Bean
     LettuceRedisSearchConnection lettuceRedisSearchConnection(RedisURI semanticRedisUri) {
         return new LettuceRedisSearchConnection(semanticRedisUri);
+    }
+
+    @Bean
+    RedisSearchReactiveCommands redisSearchReactiveCommands(
+            LettuceRedisSearchConnection connection) {
+        return new RedisSearchReactiveCommands(connection);
     }
 
     @Bean
