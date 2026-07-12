@@ -549,12 +549,14 @@ Expected: exit 0；不执行 `git commit`。
 **Files:**
 - Create: `src/test/java/com/llmgateway/semantic/redis/RedisVectorIndexInitializerTest.java`
 - Modify: `src/test/java/com/llmgateway/config/RedisSearchClientConfigurationTest.java`
+- Create: `src/main/java/com/llmgateway/semantic/redis/RedisVectorIndexLifecycle.java`
 - Modify: `src/main/java/com/llmgateway/semantic/redis/RedisVectorIndexInitializer.java`
+- Modify: `src/main/java/com/llmgateway/semantic/redis/RedisVectorIndexManager.java`
 - Modify: `src/main/java/com/llmgateway/config/RedisSearchClientConfiguration.java`
 
 **Interfaces:**
 - Consumes: `GatewayProperties.Semantic.enabled`、`RedisProperties` / `RedisURI.database`。
-- Produces: 禁用态零 FT 调用；所有 Redis Search URI 固定 DB 0。
+- Produces: 可替换的生产生命周期边界；禁用态零 FT 调用；所有 Redis Search URI 固定 DB 0。
 
 - [ ] **Step 1: 增加 Initializer 禁用/启用行为测试**
 
@@ -567,7 +569,6 @@ import com.llmgateway.config.GatewayProperties;
 import com.llmgateway.config.SemanticCacheConfigurationValidator;
 import com.llmgateway.semantic.SemanticDependencyGuard;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-import java.time.Duration;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Mono;
@@ -587,8 +588,7 @@ class RedisVectorIndexInitializerTest {
                     return Mono.error(new RedisSchemaMismatchException("mismatch"));
                 },
                 guard(properties),
-                false,
-                Duration.ofMillis(50));
+                properties);
 
         initializer.run(null);
 
@@ -605,8 +605,7 @@ class RedisVectorIndexInitializerTest {
                     return Mono.error(new RedisSchemaMismatchException("mismatch"));
                 },
                 guard(properties),
-                true,
-                Duration.ofMillis(50));
+                properties);
 
         assertThatThrownBy(() -> initializer.run(null))
                 .isInstanceOf(RedisSchemaMismatchException.class)
@@ -664,47 +663,43 @@ mvn -Dtest=RedisVectorIndexInitializerTest,RedisSearchClientConfigurationTest te
 
 Expected: Initializer 的测试构造器不存在；DB 3 两条路径仍被接受。
 
-- [ ] **Step 4: 为 Initializer 增加可测试的 Supplier 边界和 enabled 早退**
+- [ ] **Step 4: 增加生产生命周期边界和 enabled 早退**
 
-在 `RedisVectorIndexInitializer` 增加 imports：
+创建 `RedisVectorIndexLifecycle.java`：
 
 ```java
-import java.util.function.Supplier;
+package com.llmgateway.semantic.redis;
+
 import reactor.core.publisher.Mono;
+
+@FunctionalInterface
+public interface RedisVectorIndexLifecycle {
+    Mono<Void> ensureReady();
+}
 ```
 
-将 Manager 字段替换为：
+让 `RedisVectorIndexManager` 实现该生产接口：
 
 ```java
-private final Supplier<Mono<Void>> ensureReady;
+public final class RedisVectorIndexManager implements RedisVectorIndexLifecycle {
+```
+
+将 Initializer 的 Manager 字段与构造器参数改为接口，并保存 enabled 快照：
+
+```java
+private final RedisVectorIndexLifecycle lifecycle;
 private final SemanticDependencyGuard guard;
 private final boolean enabled;
 private final Duration timeout;
-```
 
-构造器改为：
-
-```java
 public RedisVectorIndexInitializer(
-        RedisVectorIndexManager manager,
+        RedisVectorIndexLifecycle lifecycle,
         SemanticDependencyGuard guard,
         GatewayProperties properties) {
-    this(
-            manager::ensureReady,
-            guard,
-            properties.getCache().getSemantic().isEnabled(),
-            properties.getCache().getSemantic().getVectorStore().getTimeout());
-}
-
-RedisVectorIndexInitializer(
-        Supplier<Mono<Void>> ensureReady,
-        SemanticDependencyGuard guard,
-        boolean enabled,
-        Duration timeout) {
-    this.ensureReady = ensureReady;
+    this.lifecycle = lifecycle;
     this.guard = guard;
-    this.enabled = enabled;
-    this.timeout = timeout;
+    this.enabled = properties.getCache().getSemantic().isEnabled();
+    this.timeout = properties.getCache().getSemantic().getVectorStore().getTimeout();
 }
 ```
 
@@ -718,7 +713,7 @@ try {
     guard.execute(
                     SemanticDependency.VECTOR_STORE,
                     timeout,
-                    ensureReady)
+                    lifecycle::ensureReady)
             .block(timeout.plusSeconds(1));
 ```
 
@@ -756,7 +751,7 @@ mvn -Dtest=RedisVectorIndexInitializerTest,RedisSearchClientConfigurationTest,\
 SemanticRedisAdapterConfigurationTest test
 ```
 
-Expected: 全部通过；禁用态 Supplier 零调用，DB 3 两条路径均失败。
+Expected: 全部通过；禁用态 Lifecycle 零调用，DB 3 两条路径均失败。
 
 - [ ] **Step 7: 记录检查点，不提交**
 
@@ -777,7 +772,7 @@ Expected: exit 0；不执行 `git commit`。
 
 **Interfaces:**
 - Consumes: 标准化 Key Prefix、Space ID、UTF-8 TAG 值。
-- Produces: v2 Key/Index 身份；`RedisTagValueCodec.encode/decode(String)`。
+- Produces: v2 Key/Index 身份；`RedisTagValueCodec.encode(String)`。
 
 - [ ] **Step 1: 将 Key Factory 契约改为 v2 并增加 Prefix 隔离测试**
 
@@ -830,6 +825,8 @@ void differentKeyPrefixesProduceDifferentV2IndexNames() {
 ```java
 package com.llmgateway.semantic.redis;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -844,7 +841,10 @@ class RedisTagValueCodecTest {
 
         assertThat(encoded).doesNotContain(",");
         assertThat(encoded).matches("[A-Za-z0-9_-]+");
-        assertThat(RedisTagValueCodec.decode(encoded)).isEqualTo(value);
+        assertThat(new String(
+                        Base64.getUrlDecoder().decode(encoded),
+                        StandardCharsets.UTF_8))
+                .isEqualTo(value);
     }
 
     @Test
@@ -917,7 +917,7 @@ private String versionedPrefix() {
 }
 ```
 
-- [ ] **Step 5: 实现 Base64URL Codec**
+- [ ] **Step 5: 实现 Base64URL Encoder**
 
 创建 `RedisTagValueCodec.java`：
 
@@ -937,13 +937,6 @@ public final class RedisTagValueCodec {
         return Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    public static String decode(String value) {
-        Objects.requireNonNull(value, "value");
-        return new String(
-                Base64.getUrlDecoder().decode(value),
-                StandardCharsets.UTF_8);
     }
 }
 ```

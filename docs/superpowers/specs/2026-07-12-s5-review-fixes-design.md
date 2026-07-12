@@ -149,7 +149,7 @@ double cosineSimilarity(float[] queryVector)
 
 ### 5.1 禁用态 Redis 初始化
 
-保持 Redis Adapter 按 `vector-store.type=redis-stack` 装配，避免在 `DefaultSemanticCache` 仍依赖 `VectorStore` 时制造缺 Bean 回归。`RedisVectorIndexInitializer` 保存 `semantic.enabled` 快照，并在 `run()` 第一行执行：
+保持 Redis Adapter 按 `vector-store.type=redis-stack` 装配，避免在 `DefaultSemanticCache` 仍依赖 `VectorStore` 时制造缺 Bean 回归。新增真实生产边界 `RedisVectorIndexLifecycle`，由 `RedisVectorIndexManager` 实现、由 `RedisVectorIndexInitializer` 依赖；这样测试可用最小生命周期替身验证零调用，而不需要增加仅供测试使用的构造器。Initializer 保存 `semantic.enabled` 快照，并在 `run()` 第一行执行：
 
 ```java
 if (!enabled) {
