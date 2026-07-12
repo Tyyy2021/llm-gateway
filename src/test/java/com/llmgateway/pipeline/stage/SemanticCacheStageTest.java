@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -84,13 +85,14 @@ class SemanticCacheStageTest {
         AtomicInteger providerCalls = new AtomicInteger();
         GatewayContext context = context();
 
-        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
-                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
-                .verifyComplete();
+        GatewayResponse response = stage.handle(context, providerChain(providerCalls)).block();
 
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(HttpStatus.OK);
+        assertThat(response.body()).isEqualTo(Map.of("answer", "provider"));
+        assertThat(context.semanticLookupResult()).contains("ERROR");
+        assertThat(context.semanticBypassReason()).contains("LOOKUP_ERROR");
         assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_BYPASS");
-        assertThat(context.semanticCacheStatus()).contains("BYPASS");
-        assertThat(context.semanticBypassReason()).contains(SemanticBypassReason.LOOKUP_ERROR.name());
         assertThat(providerCalls).hasValue(1);
         assertThat(semanticCache.lookupCalls).hasValue(1);
         assertThat(semanticCache.storeCalls).hasValue(0);
@@ -138,10 +140,12 @@ class SemanticCacheStageTest {
         AtomicInteger providerCalls = new AtomicInteger();
         GatewayContext context = context();
 
-        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
-                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
-                .verifyComplete();
+        GatewayResponse response = stage.handle(context, providerChain(providerCalls)).block();
 
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(HttpStatus.OK);
+        assertThat(response.body()).isEqualTo(Map.of("answer", "provider"));
+        assertThat(context.semanticStoreResult()).contains("FAILED");
         assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_MISS");
         assertThat(providerCalls).hasValue(1);
         assertThat(semanticCache.storeCalls).hasValue(1);

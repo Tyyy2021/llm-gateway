@@ -8,6 +8,9 @@ import com.llmgateway.semantic.SemanticCacheEntry;
 import com.llmgateway.semantic.SemanticCacheQuery;
 import com.llmgateway.semantic.SemanticDependencyGuard;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.lettuce.core.RedisURI;
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -199,6 +202,49 @@ class RedisStackVectorStoreIntegrationTest extends RedisStackIntegrationTestSupp
                 .timer().count()).isEqualTo(1);
     }
 
+    @Test
+    void unavailableRedisReturnsQuickErrorForStageToFailOpen() throws IOException {
+        RedisURI unavailableUri = RedisURI.Builder
+                .redis("127.0.0.1", closedPort())
+                .withTimeout(Duration.ofMillis(100))
+                .build();
+        LettuceRedisSearchConnection unavailableConnection =
+                new LettuceRedisSearchConnection(unavailableUri);
+        try {
+            RedisSearchReactiveCommands unavailableCommands =
+                    new RedisSearchReactiveCommands(unavailableConnection);
+            RedisVectorIndexManager unavailableManager = new RedisVectorIndexManager(
+                    schema,
+                    unavailableCommands,
+                    new RedisIndexInfoParser(),
+                    stringTemplate,
+                    new SimpleMeterRegistry());
+            RedisStackVectorStore unavailableStore = new RedisStackVectorStore(
+                    schema,
+                    unavailableManager,
+                    unavailableCommands,
+                    new RedisSearchResponseParser(),
+                    writer(Duration.ofMinutes(30), 10),
+                    vectorCodec,
+                    new ObjectMapper(),
+                    guard,
+                    telemetry,
+                    Duration.ofMillis(100));
+
+            long start = System.nanoTime();
+            StepVerifier.create(unavailableStore.search(query(
+                            NS_A, "chat-v1", SPACE, UNIT, 3)))
+                    .expectError()
+                    .verify();
+
+            assertThat(unavailableManager.isReady()).isFalse();
+            assertThat(Duration.ofNanos(System.nanoTime() - start))
+                    .isLessThan(Duration.ofSeconds(1));
+        } finally {
+            unavailableConnection.destroy();
+        }
+    }
+
     private RedisSemanticCacheWriter writer(Duration ttl, int capacity) {
         return new RedisSemanticCacheWriter(
                 rawTemplate,
@@ -275,5 +321,11 @@ class RedisStackVectorStoreIntegrationTest extends RedisStackIntegrationTestSupp
 
     private static String hash(String value) {
         return RedisSemanticCacheKeyFactory.sha256(value);
+    }
+
+    private int closedPort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
     }
 }
