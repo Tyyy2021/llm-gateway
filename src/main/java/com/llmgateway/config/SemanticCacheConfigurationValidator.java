@@ -1,6 +1,7 @@
 package com.llmgateway.config;
 
 import java.net.URI;
+import java.time.Duration;
 import java.util.Currency;
 import java.util.Set;
 import org.springframework.beans.factory.InitializingBean;
@@ -27,6 +28,9 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
         require(semantic.getTopK() > 0, "Semantic top-k must be positive");
         require(semantic.getMaxEntriesPerNamespace() > 0,
                 "Semantic max-entries-per-namespace must be positive");
+        requireAtLeastOneMillisecond(
+                semantic.getTtl(),
+                "Semantic TTL must be at least 1ms");
 
         GatewayProperties.SemanticEmbedding embedding = semantic.getEmbedding();
         require(StringUtils.hasText(embedding.getType()), "Semantic embedding type is required");
@@ -77,10 +81,9 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
         if ("redis-stack".equals(vectorStore.getType())) {
             require(StringUtils.hasText(vectorStore.getKeyPrefix()),
                     "Semantic Redis key-prefix is required");
-            require(vectorStore.getTimeout() != null
-                            && !vectorStore.getTimeout().isZero()
-                            && !vectorStore.getTimeout().isNegative(),
-                    "Semantic Redis timeout must be positive");
+            requireAtLeastOneMillisecond(
+                    vectorStore.getTimeout(),
+                    "Semantic Redis timeout must be at least 1ms");
         }
         validateCircuitBreaker("embedding", semantic.getResilience().getEmbedding());
         validateCircuitBreaker("vector-store", semantic.getResilience().getVectorStore());
@@ -100,12 +103,19 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
                         <= circuitBreaker.getSlidingWindowSize(),
                 "Semantic " + name
                         + " circuit-breaker minimum calls must not exceed window size");
-        require(circuitBreaker.getWaitDurationOpen() != null
-                        && !circuitBreaker.getWaitDurationOpen().isZero()
-                        && !circuitBreaker.getWaitDurationOpen().isNegative(),
-                "Semantic " + name + " circuit-breaker open wait must be positive");
+        requireAtLeastOneMillisecond(
+                circuitBreaker.getWaitDurationOpen(),
+                "Semantic " + name + " circuit-breaker open wait must be at least 1ms");
         require(circuitBreaker.getPermittedCallsHalfOpen() > 0,
                 "Semantic " + name + " circuit-breaker half-open calls must be positive");
+    }
+
+    private void requireAtLeastOneMillisecond(Duration value, String message) {
+        try {
+            require(value != null && value.toMillis() >= 1, message);
+        } catch (ArithmeticException error) {
+            throw new IllegalStateException(message, error);
+        }
     }
 
     private boolean isAbsoluteHttpUri(String value) {

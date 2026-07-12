@@ -95,7 +95,7 @@ String tagSeparator;
 boolean caseSensitive;
 ```
 
-`RedisIndexInfoParser` 从 `FT.INFO attributes` 解析 `SEPARATOR`，并从 `flags` 数组识别 `CASESENSITIVE`。固定镜像的实际 RESP3/JSON 形态为 `"flags":["CASESENSITIVE"]`。`RedisVectorIndexManager.requireTag()` 必须同时校验：
+`RedisIndexInfoParser` 从 `FT.INFO attributes` 解析 `SEPARATOR`，并识别 `CASESENSITIVE`。固定镜像的 RESP3/JSON 逻辑形态为 `"flags":["CASESENSITIVE"]`，但项目固定的 RESP2/Lettuce `NestedMultiOutput` 实际把它解码成 attribute 末尾的 standalone `CASESENSITIVE` token。Parser 只在 attribute 边界把这个唯一合法奇数尾标记规范化为 flags 列表；root、definition、其他奇数结构和畸形 flags 仍作为协议错误。`RedisVectorIndexManager.requireTag()` 必须同时校验：
 
 - `type == TAG`；
 - `tagSeparator == ","`；
@@ -135,10 +135,10 @@ Mono.defer(() -> semanticCache.store(context, response))
 
 ```java
 // SemanticCacheQuery
-double cosineSimilarity(SemanticCacheEntry entry)
+float cosineSimilarity(SemanticCacheEntry entry)
 
 // SemanticCacheEntry
-double cosineSimilarity(float[] queryVector)
+float cosineSimilarity(float[] queryVector)
 ```
 
 `InMemoryVectorStore.search()` 调用 `query.cosineSimilarity(entry)`，由两个 Record 内部字段直接完成计算。外部调用者仍拿不到内部数组，查询也不再为每个候选生成两份数组副本。

@@ -60,8 +60,8 @@ public final class RedisSemanticCacheWriter {
         return List.of(
                 bytes(entry.namespaceHash()),
                 bytes(entry.promptHash()),
-                bytes(entry.rendererVersion()),
-                bytes(entry.embeddingSpace()),
+                bytes(RedisTagValueCodec.encode(entry.rendererVersion())),
+                bytes(RedisTagValueCodec.encode(entry.embeddingSpace())),
                 vectorCodec.encode(entry.embedding(), schema.dimensions()),
                 objectMapper.writeValueAsBytes(entry.responseBody()),
                 bytes(Long.toString(entry.createdAt().toEpochMilli())),

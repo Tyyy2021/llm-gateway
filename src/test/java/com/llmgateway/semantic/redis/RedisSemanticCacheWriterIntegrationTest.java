@@ -62,7 +62,7 @@ class RedisSemanticCacheWriterIntegrationTest extends RedisStackIntegrationTestS
     }
 
     @Test
-    void writesOnlyHashedMetadataAndBinaryPayload() {
+    void writesOnlyEncodedMetadataAndBinaryPayload() {
         SemanticCacheEntry entry = entry("a".repeat(64), "b".repeat(64), NOW, 4);
 
         StepVerifier.create(writer.upsert(entry))
@@ -75,6 +75,14 @@ class RedisSemanticCacheWriterIntegrationTest extends RedisStackIntegrationTestS
                 .block();
         assertThat(utf8Field(fields, "namespace_hash")).isEqualTo(entry.namespaceHash());
         assertThat(utf8Field(fields, "prompt_hash")).isEqualTo(entry.promptHash());
+        assertThat(utf8Field(fields, "renderer_version"))
+                .isEqualTo(RedisTagValueCodec.encode(entry.rendererVersion()));
+        assertThat(utf8Field(fields, "renderer_version"))
+                .isNotEqualTo(entry.rendererVersion());
+        assertThat(utf8Field(fields, "embedding_space"))
+                .isEqualTo(RedisTagValueCodec.encode(entry.embeddingSpace()));
+        assertThat(utf8Field(fields, "embedding_space"))
+                .isNotEqualTo(entry.embeddingSpace());
         assertThat(binaryField(fields, "vector")).hasSize(4 * Float.BYTES);
         assertThat(fields.keySet()).extracting(this::utf8)
                 .doesNotContain("prompt", "normalized_prompt", "tenant", "model");

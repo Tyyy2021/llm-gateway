@@ -1,6 +1,7 @@
 package com.llmgateway.semantic;
 
 import com.llmgateway.config.GatewayProperties;
+import com.llmgateway.config.SemanticCacheConfigurationValidator;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
@@ -13,6 +14,7 @@ import reactor.core.publisher.Mono;
 import java.time.Duration;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
@@ -24,7 +26,9 @@ public class SemanticDependencyGuard {
 
     public SemanticDependencyGuard(
             GatewayProperties properties,
-            MeterRegistry meterRegistry) {
+            MeterRegistry meterRegistry,
+            SemanticCacheConfigurationValidator validator) {
+        Objects.requireNonNull(validator, "validator");
         GatewayProperties.SemanticResilience resilience =
                 properties.getCache().getSemantic().getResilience();
         circuitBreakers.put(

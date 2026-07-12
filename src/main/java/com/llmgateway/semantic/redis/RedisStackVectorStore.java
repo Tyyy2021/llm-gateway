@@ -87,12 +87,14 @@ public final class RedisStackVectorStore implements VectorStore {
     }
 
     private List<byte[]> searchArguments(SemanticCacheQuery query) {
+        String encodedRenderer = RedisTagValueCodec.encode(query.rendererVersion());
+        String encodedSpace = RedisTagValueCodec.encode(query.embeddingSpace());
         String filter = "(@namespace_hash:{"
                 + RedisTagEscaper.escape(query.namespaceHash())
                 + "} @renderer_version:{"
-                + RedisTagEscaper.escape(query.rendererVersion())
+                + RedisTagEscaper.escape(encodedRenderer)
                 + "} @embedding_space:{"
-                + RedisTagEscaper.escape(query.embeddingSpace())
+                + RedisTagEscaper.escape(encodedSpace)
                 + "})=>[KNN " + query.topK()
                 + " @vector $query_vector AS vector_distance]";
 
@@ -131,8 +133,14 @@ public final class RedisStackVectorStore implements VectorStore {
                 .map(hit -> {
                     Map<String, byte[]> fields = hit.fields();
                     requireEquals(fields, "namespace_hash", query.namespaceHash());
-                    requireEquals(fields, "renderer_version", query.rendererVersion());
-                    requireEquals(fields, "embedding_space", query.embeddingSpace());
+                    requireEquals(
+                            fields,
+                            "renderer_version",
+                            RedisTagValueCodec.encode(query.rendererVersion()));
+                    requireEquals(
+                            fields,
+                            "embedding_space",
+                            RedisTagValueCodec.encode(query.embeddingSpace()));
                     String promptHash = utf8(required(fields, "prompt_hash"));
                     double distance = parseDouble(fields, "vector_distance");
                     if (!Double.isFinite(distance)) {

@@ -13,7 +13,7 @@ import org.springframework.data.redis.core.ReactiveHashOperations;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import reactor.core.publisher.Mono;
 
-public final class RedisVectorIndexManager {
+public final class RedisVectorIndexManager implements RedisVectorIndexLifecycle {
     private final RedisVectorSchema schema;
     private final RedisSearchReactiveCommands commands;
     private final RedisIndexInfoParser infoParser;
@@ -46,6 +46,7 @@ public final class RedisVectorIndexManager {
                 .register(meterRegistry);
     }
 
+    @Override
     public Mono<Void> ensureReady() {
         if (ready.get()) {
             return Mono.empty();
@@ -128,6 +129,8 @@ public final class RedisVectorIndexManager {
     private void requireTag(RedisIndexInfo info, String field) {
         RedisIndexAttribute attribute = info.attributes().get(field);
         require(attribute != null && "TAG".equalsIgnoreCase(attribute.type()), field);
+        require(",".equals(attribute.tagSeparator()), field + ".separator");
+        require(attribute.caseSensitive(), field + ".case_sensitive");
     }
 
     private void require(boolean condition, String field) {
@@ -157,9 +160,9 @@ public final class RedisVectorIndexManager {
                 "ON", "HASH",
                 "PREFIX", "1", schema.indexPrefix(),
                 "SCHEMA",
-                "namespace_hash", "TAG",
-                "renderer_version", "TAG",
-                "embedding_space", "TAG",
+                "namespace_hash", "TAG", "SEPARATOR", ",", "CASESENSITIVE",
+                "renderer_version", "TAG", "SEPARATOR", ",", "CASESENSITIVE",
+                "embedding_space", "TAG", "SEPARATOR", ",", "CASESENSITIVE",
                 "vector", "VECTOR", "HNSW", "6",
                 "TYPE", "FLOAT32",
                 "DIM", Integer.toString(schema.dimensions()),
@@ -171,7 +174,7 @@ public final class RedisVectorIndexManager {
                 "space_id", schema.spaceId(),
                 "dimensions", Integer.toString(schema.dimensions()),
                 "distance_metric", "COSINE",
-                "field_version", "1",
+                "field_version", "2",
                 "fingerprint", schema.fingerprint());
     }
 

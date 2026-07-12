@@ -139,6 +139,7 @@ public class RedisSearchClientConfiguration {
                 ? Duration.ofSeconds(2)
                 : properties.getConnectTimeout();
         if (StringUtils.hasText(properties.getUrl())) {
+            requireDatabaseZero(properties.getDatabase());
             RedisURI uri = RedisURI.create(properties.getUrl());
             if (StringUtils.hasText(uri.getSentinelMasterId())
                     || !uri.getSentinels().isEmpty()
@@ -146,10 +147,12 @@ public class RedisSearchClientConfiguration {
                 throw new IllegalStateException(
                         "Semantic Redis Search supports standalone topology only");
             }
+            requireDatabaseZero(uri.getDatabase());
             uri.setTimeout(timeout);
             return uri;
         }
 
+        requireDatabaseZero(properties.getDatabase());
         RedisURI.Builder builder = RedisURI.Builder
                 .redis(properties.getHost(), properties.getPort())
                 .withDatabase(properties.getDatabase())
@@ -167,5 +170,12 @@ public class RedisSearchClientConfiguration {
             builder.withClientName(properties.getClientName());
         }
         return builder.build();
+    }
+
+    private static void requireDatabaseZero(int database) {
+        if (database != 0) {
+            throw new IllegalStateException(
+                    "Semantic Redis Search requires database 0");
+        }
     }
 }

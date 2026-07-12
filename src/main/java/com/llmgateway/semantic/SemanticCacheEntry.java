@@ -29,6 +29,10 @@ public record SemanticCacheEntry(
         embedding = embedding.clone();
     }
 
+    float cosineSimilarity(float[] queryVector) {
+        return LocalLexicalEmbeddingClient.cosine(queryVector, embedding);
+    }
+
     @Override
     public float[] embedding() {
         return embedding.clone();

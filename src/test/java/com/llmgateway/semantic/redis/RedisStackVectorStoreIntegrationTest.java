@@ -2,6 +2,7 @@ package com.llmgateway.semantic.redis;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.llmgateway.config.GatewayProperties;
+import com.llmgateway.config.SemanticCacheConfigurationValidator;
 import com.llmgateway.semantic.CanonicalPromptRenderer;
 import com.llmgateway.semantic.ScoredSemanticCacheEntry;
 import com.llmgateway.semantic.SemanticCacheEntry;
@@ -37,7 +38,7 @@ import static org.assertj.core.api.Assertions.within;
 
 class RedisStackVectorStoreIntegrationTest extends RedisStackIntegrationTestSupport {
     private static final Instant NOW = Instant.parse("2026-07-11T09:00:00Z");
-    private static final String SPACE = "redis-store-space-v1";
+    private static final String SPACE = "Provider,Model-中文-v1";
     private static final String NS_A = RedisSemanticCacheKeyFactory.sha256(
             "tenant-a:deepseek-chat");
     private static final String NS_B = RedisSemanticCacheKeyFactory.sha256(
@@ -93,7 +94,10 @@ class RedisStackVectorStoreIntegrationTest extends RedisStackIntegrationTestSupp
                 new RedisIndexInfoParser(),
                 stringTemplate,
                 registry);
-        guard = new SemanticDependencyGuard(properties, registry);
+        guard = new SemanticDependencyGuard(
+                properties,
+                registry,
+                new SemanticCacheConfigurationValidator(properties));
         telemetry = new RedisVectorTelemetry(registry);
         store = storeWithWriter(
                 writer(Duration.ofMinutes(30), 100),
@@ -147,6 +151,9 @@ class RedisStackVectorStoreIntegrationTest extends RedisStackIntegrationTestSupp
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().entry().responseBody())
                 .isEqualTo(Map.of("version", 2));
+        assertThat(results.getFirst().entry().rendererVersion())
+                .isEqualTo(CanonicalPromptRenderer.VERSION);
+        assertThat(results.getFirst().entry().embeddingSpace()).isEqualTo(SPACE);
     }
 
     @Test

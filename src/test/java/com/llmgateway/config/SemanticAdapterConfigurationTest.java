@@ -81,6 +81,21 @@ class SemanticAdapterConfigurationTest {
     }
 
     @Test
+    void validatesBreakerDurationBeforeConstructingGuard() {
+        contextRunner
+                .withPropertyValues(
+                        "gateway.cache.semantic.resilience.embedding.wait-duration-open=1ns")
+                .run(context -> {
+                    assertThat(context).hasFailed();
+                    assertThat(context.getStartupFailure())
+                            .rootCause()
+                            .isInstanceOf(IllegalStateException.class)
+                            .hasMessage(
+                                    "Semantic embedding circuit-breaker open wait must be at least 1ms");
+                });
+    }
+
+    @Test
     void adaptersAreNotComponentScanned() {
         assertThat(LocalLexicalEmbeddingClient.class.isAnnotationPresent(Component.class)).isFalse();
         assertThat(InMemoryVectorStore.class.isAnnotationPresent(Component.class)).isFalse();
@@ -104,8 +119,9 @@ class SemanticAdapterConfigurationTest {
         @Bean
         SemanticDependencyGuard semanticDependencyGuard(
                 GatewayProperties properties,
-                MeterRegistry meterRegistry) {
-            return new SemanticDependencyGuard(properties, meterRegistry);
+                MeterRegistry meterRegistry,
+                SemanticCacheConfigurationValidator validator) {
+            return new SemanticDependencyGuard(properties, meterRegistry, validator);
         }
 
         @Bean

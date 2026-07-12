@@ -2,10 +2,16 @@ package com.llmgateway.semantic.redis;
 
 import com.llmgateway.config.GatewayProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.data.redis.connection.ReactiveRedisConnection;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
@@ -57,6 +63,9 @@ class RedisVectorIndexManagerIntegrationTest extends RedisStackIntegrationTestSu
         assertThat(stringRedisTemplate.opsForHash()
                 .get(manager.schema().metadataKey(), "fingerprint").block())
                 .isEqualTo(manager.schema().fingerprint());
+        assertThat(stringRedisTemplate.opsForHash()
+                .get(manager.schema().metadataKey(), "field_version").block())
+                .isEqualTo("2");
     }
 
     @Test
@@ -89,6 +98,71 @@ class RedisVectorIndexManagerIntegrationTest extends RedisStackIntegrationTestSu
                 .verify();
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"namespace_hash", "renderer_version", "embedding_space"})
+    void rejectsExistingIndexWithWrongTagSeparator(String mismatchedField) {
+        RedisVectorSchema schema = schema(4, true);
+        StepVerifier.create(commands.executeStatus(
+                        RedisSearchCommand.FT_CREATE,
+                        createArguments(schema, mismatchedField, ";", true)))
+                .expectNext("OK")
+                .verifyComplete();
+
+        StepVerifier.create(manager(schema).ensureReady())
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(RedisSchemaMismatchException.class)
+                        .hasMessage("Redis semantic schema mismatch: "
+                                + mismatchedField + ".separator"))
+                .verify();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"namespace_hash", "renderer_version", "embedding_space"})
+    void rejectsExistingIndexWithoutCaseSensitiveTag(String mismatchedField) {
+        RedisVectorSchema schema = schema(4, true);
+        StepVerifier.create(commands.executeStatus(
+                        RedisSearchCommand.FT_CREATE,
+                        createArguments(schema, mismatchedField, ",", false)))
+                .expectNext("OK")
+                .verifyComplete();
+
+        StepVerifier.create(manager(schema).ensureReady())
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOf(RedisSchemaMismatchException.class)
+                        .hasMessage("Redis semantic schema mismatch: "
+                                + mismatchedField + ".case_sensitive"))
+                .verify();
+    }
+
+    private List<byte[]> createArguments(
+            RedisVectorSchema schema,
+            String mismatchedField,
+            String mismatchedSeparator,
+            boolean mismatchedCaseSensitive) {
+        List<String> values = new ArrayList<>(List.of(
+                schema.indexName(),
+                "ON", "HASH",
+                "PREFIX", "1", schema.indexPrefix(),
+                "SCHEMA"));
+        for (String field : List.of(
+                "namespace_hash", "renderer_version", "embedding_space")) {
+            values.addAll(List.of(
+                    field,
+                    "TAG",
+                    "SEPARATOR",
+                    field.equals(mismatchedField) ? mismatchedSeparator : ","));
+            if (!field.equals(mismatchedField) || mismatchedCaseSensitive) {
+                values.add("CASESENSITIVE");
+            }
+        }
+        values.addAll(List.of(
+                "vector", "VECTOR", "HNSW", "6",
+                "TYPE", "FLOAT32",
+                "DIM", "4",
+                "DISTANCE_METRIC", "COSINE"));
+        return ascii(values.toArray(String[]::new));
+    }
+
     private RedisVectorSchema schema(int dimensions, boolean initializeSchema) {
         GatewayProperties properties = new GatewayProperties();
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
@@ -106,5 +180,11 @@ class RedisVectorIndexManagerIntegrationTest extends RedisStackIntegrationTestSu
                 new RedisIndexInfoParser(),
                 stringRedisTemplate,
                 new SimpleMeterRegistry());
+    }
+
+    private List<byte[]> ascii(String... values) {
+        return Arrays.stream(values)
+                .map(value -> value.getBytes(StandardCharsets.UTF_8))
+                .toList();
     }
 }

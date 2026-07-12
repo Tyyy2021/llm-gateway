@@ -1,10 +1,13 @@
 package com.llmgateway.config;
 
 import java.time.Duration;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SemanticCacheConfigurationValidatorTest {
@@ -115,6 +118,62 @@ class SemanticCacheConfigurationValidatorTest {
         assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Semantic Redis key-prefix is required");
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidMillisecondDurations")
+    void semanticTtlMustBeAtLeastOneMillisecond(Duration ttl) {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().setTtl(ttl);
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic TTL must be at least 1ms");
+    }
+
+    private static Stream<Duration> invalidMillisecondDurations() {
+        return Stream.of(
+                (Duration) null,
+                Duration.ZERO,
+                Duration.ofSeconds(-1),
+                Duration.ofNanos(999_999),
+                Duration.ofSeconds(Long.MAX_VALUE));
+    }
+
+    @Test
+    void redisTimeoutMustBeAtLeastOneMillisecond() {
+        GatewayProperties properties = validRedisProperties();
+        properties.getCache().getSemantic().getVectorStore()
+                .setTimeout(Duration.ofNanos(999_999));
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic Redis timeout must be at least 1ms");
+    }
+
+    @Test
+    void circuitBreakerOpenWaitMustBeAtLeastOneMillisecond() {
+        GatewayProperties properties = validProperties();
+        properties.getCache().getSemantic().getResilience().getEmbedding()
+                .setWaitDurationOpen(Duration.ofNanos(999_999));
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage(
+                        "Semantic embedding circuit-breaker open wait must be at least 1ms");
+    }
+
+    @Test
+    void oneMillisecondDurationBoundariesAreAccepted() {
+        GatewayProperties properties = validRedisProperties();
+        GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
+        semantic.setTtl(Duration.ofMillis(1));
+        semantic.getVectorStore().setTimeout(Duration.ofMillis(1));
+        semantic.getResilience().getEmbedding().setWaitDurationOpen(Duration.ofMillis(1));
+        semantic.getResilience().getVectorStore().setWaitDurationOpen(Duration.ofMillis(1));
+
+        assertThatCode(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .doesNotThrowAnyException();
     }
 
     private GatewayProperties validProperties() {

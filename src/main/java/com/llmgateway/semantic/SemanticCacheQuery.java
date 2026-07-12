@@ -22,6 +22,10 @@ public record SemanticCacheQuery(
         vector = vector.clone();
     }
 
+    float cosineSimilarity(SemanticCacheEntry entry) {
+        return entry.cosineSimilarity(vector);
+    }
+
     @Override
     public float[] vector() {
         return vector.clone();

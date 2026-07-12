@@ -72,7 +72,7 @@ public class InMemoryVectorStore implements VectorStore {
                                         entry.embeddingSpace(),
                                         entry.responseBody(),
                                         entry.createdAt()),
-                                LocalLexicalEmbeddingClient.cosine(query.vector(), entry.embedding())))
+                                query.cosineSimilarity(entry)))
                         .sorted(Comparator.comparing(ScoredSemanticCacheEntry::similarity).reversed()
                                 .thenComparing(result -> result.entry().createdAt()))
                         .limit(query.topK())

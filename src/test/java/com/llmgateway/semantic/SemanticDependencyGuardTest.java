@@ -1,6 +1,7 @@
 package com.llmgateway.semantic;
 
 import com.llmgateway.config.GatewayProperties;
+import com.llmgateway.config.SemanticCacheConfigurationValidator;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.micrometer.core.instrument.Gauge;
@@ -22,7 +23,8 @@ class SemanticDependencyGuardTest {
         GatewayProperties properties = new GatewayProperties();
         SemanticDependencyGuard guard = new SemanticDependencyGuard(
                 properties,
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(),
+                new SemanticCacheConfigurationValidator(properties));
 
         StepVerifier.create(guard.execute(
                         SemanticDependency.EMBEDDING,
@@ -41,9 +43,11 @@ class SemanticDependencyGuardTest {
 
     @Test
     void opensOnlyTheFailingDependencyAfterMinimumCalls() {
+        GatewayProperties properties = new GatewayProperties();
         SemanticDependencyGuard guard = new SemanticDependencyGuard(
-                new GatewayProperties(),
-                new SimpleMeterRegistry());
+                properties,
+                new SimpleMeterRegistry(),
+                new SemanticCacheConfigurationValidator(properties));
 
         for (int attempt = 0; attempt < 10; attempt++) {
             StepVerifier.create(guard.execute(
@@ -83,7 +87,8 @@ class SemanticDependencyGuardTest {
 
         SemanticDependencyGuard guard = new SemanticDependencyGuard(
                 properties,
-                new SimpleMeterRegistry());
+                new SimpleMeterRegistry(),
+                new SemanticCacheConfigurationValidator(properties));
 
         assertCircuitBreakerConfig(
                 guard.circuitBreaker(SemanticDependency.EMBEDDING).getCircuitBreakerConfig(),
@@ -104,9 +109,11 @@ class SemanticDependencyGuardTest {
     @Test
     void stateGaugesUseOnlyFixedDependencyTagsAndReflectBreakerState() {
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        GatewayProperties properties = new GatewayProperties();
         SemanticDependencyGuard guard = new SemanticDependencyGuard(
-                new GatewayProperties(),
-                registry);
+                properties,
+                registry,
+                new SemanticCacheConfigurationValidator(properties));
 
         assertThat(registry.find("gateway.semantic.dependency.circuitbreaker.state").gauges())
                 .hasSize(2)

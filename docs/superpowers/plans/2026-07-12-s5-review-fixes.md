@@ -260,7 +260,7 @@ Expected: FAIL，`allocated` 高于 8 MiB；当前每个候选复制 Query 和 E
 在 `SemanticCacheEntry` 增加：
 
 ```java
-double cosineSimilarity(float[] queryVector) {
+float cosineSimilarity(float[] queryVector) {
     return LocalLexicalEmbeddingClient.cosine(queryVector, embedding);
 }
 ```
@@ -268,7 +268,7 @@ double cosineSimilarity(float[] queryVector) {
 在 `SemanticCacheQuery` 增加：
 
 ```java
-double cosineSimilarity(SemanticCacheEntry entry) {
+float cosineSimilarity(SemanticCacheEntry entry) {
     return entry.cosineSimilarity(vector);
 }
 ```
@@ -766,6 +766,7 @@ Expected: exit 0；不执行 `git commit`。
 **Files:**
 - Modify: `src/test/java/com/llmgateway/semantic/redis/RedisSemanticCacheKeyFactoryTest.java`
 - Create: `src/test/java/com/llmgateway/semantic/redis/RedisTagValueCodecTest.java`
+- Create: `src/test/java/com/llmgateway/semantic/redis/RedisVectorSchemaTest.java`
 - Modify: `src/main/java/com/llmgateway/semantic/redis/RedisSemanticCacheKeyFactory.java`
 - Create: `src/main/java/com/llmgateway/semantic/redis/RedisTagValueCodec.java`
 - Modify: `src/main/java/com/llmgateway/semantic/redis/RedisVectorSchema.java`
@@ -818,7 +819,58 @@ void differentKeyPrefixesProduceDifferentV2IndexNames() {
 }
 ```
 
-- [ ] **Step 2: 创建 TAG Codec 测试**
+- [ ] **Step 2: 创建完整的 Schema v2 Fingerprint 契约测试**
+
+创建 `RedisVectorSchemaTest.java`：
+
+```java
+package com.llmgateway.semantic.redis;
+
+import com.llmgateway.config.GatewayProperties;
+import org.junit.jupiter.api.Test;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+class RedisVectorSchemaTest {
+
+    @Test
+    void fingerprintsCompleteV2SchemaContract() {
+        GatewayProperties.Semantic semantic =
+                new GatewayProperties().getCache().getSemantic();
+        semantic.getVectorStore().setKeyPrefix("llmgw:semantic:");
+        semantic.getEmbedding().setSpaceId("qwen-text-embedding-v4-1024-v1");
+        semantic.getEmbedding().setDimensions(1_024);
+        RedisSemanticCacheKeyFactory keys = new RedisSemanticCacheKeyFactory(
+                "llmgw:semantic:",
+                "qwen-text-embedding-v4-1024-v1");
+
+        RedisVectorSchema schema = RedisVectorSchema.from(semantic);
+        String canonical = String.join("\n",
+                "schema-version=2",
+                "on=HASH",
+                "prefix=" + keys.indexPrefix(),
+                "namespace_hash=TAG,SEPARATOR_COMMA,CASESENSITIVE,RAW_SHA256",
+                "renderer_version=TAG,SEPARATOR_COMMA,CASESENSITIVE,BASE64URL_NOPAD_UTF8_V1",
+                "embedding_space=TAG,SEPARATOR_COMMA,CASESENSITIVE,BASE64URL_NOPAD_UTF8_V1",
+                "vector=HNSW,FLOAT32,1024,COSINE");
+
+        assertThat(schema.indexName()).endsWith("-v2");
+        assertThat(schema.indexPrefix()).startsWith("llmgw:semantic:v2:");
+        assertThat(schema.fingerprint())
+                .isEqualTo(RedisSemanticCacheKeyFactory.sha256(canonical));
+    }
+}
+```
+
+运行 Key/Schema Tests 并确认 RED：
+
+```bash
+mvn -Dtest=RedisSemanticCacheKeyFactoryTest,RedisVectorSchemaTest test
+```
+
+Expected: v1 Key/Index 断言失败，Prefix 隔离失败，Schema v2 fingerprint 失败。
+
+- [ ] **Step 3: 创建 TAG Codec 测试**
 
 创建 `RedisTagValueCodecTest.java`：
 
@@ -855,17 +907,17 @@ class RedisTagValueCodecTest {
 }
 ```
 
-- [ ] **Step 3: 运行测试并确认 RED**
+- [ ] **Step 4: 运行 Codec 测试并确认 RED**
 
 Run:
 
 ```bash
-mvn -Dtest=RedisSemanticCacheKeyFactoryTest,RedisTagValueCodecTest test
+mvn -Dtest=RedisTagValueCodecTest test
 ```
 
-Expected: v1 Key 断言失败，Prefix 隔离失败，Codec 类不存在。
+Expected: Codec 类不存在，testCompile 失败。Key/Schema 的行为 RED 已由上一步独立保留，不被编译错误遮蔽。
 
-- [ ] **Step 4: 实现 v2 Key Factory**
+- [ ] **Step 5: 实现 v2 Key Factory**
 
 在 `RedisSemanticCacheKeyFactory` 增加：
 
@@ -917,7 +969,7 @@ private String versionedPrefix() {
 }
 ```
 
-- [ ] **Step 5: 实现 Base64URL Encoder**
+- [ ] **Step 6: 实现 Base64URL Encoder**
 
 创建 `RedisTagValueCodec.java`：
 
@@ -941,7 +993,7 @@ public final class RedisTagValueCodec {
 }
 ```
 
-- [ ] **Step 6: 将 Vector Schema Fingerprint 升为 v2**
+- [ ] **Step 7: 将 Vector Schema Fingerprint 升为 v2**
 
 把 `RedisVectorSchema.from()` 的 canonical 内容替换为：
 
@@ -956,17 +1008,17 @@ String canonical = String.join("\n",
         "vector=HNSW,FLOAT32," + dimensions + ",COSINE");
 ```
 
-- [ ] **Step 7: 运行 Unit Tests 并确认 GREEN**
+- [ ] **Step 8: 运行 Unit Tests 并确认 GREEN**
 
 Run:
 
 ```bash
-mvn -Dtest=RedisSemanticCacheKeyFactoryTest,RedisTagValueCodecTest test
+mvn -Dtest=RedisSemanticCacheKeyFactoryTest,RedisTagValueCodecTest,RedisVectorSchemaTest test
 ```
 
 Expected: 全部通过。
 
-- [ ] **Step 8: 记录检查点，不提交**
+- [ ] **Step 9: 记录检查点，不提交**
 
 Run: `git diff --check`
 
@@ -1010,6 +1062,8 @@ assertThat(info.attributes().get("namespace_hash"))
         .containsExactly("TAG", ",", true);
 ```
 
+另增加 RESP2 真实形态回归：attribute 的 `SEPARATOR` 对后直接以 standalone `CASESENSITIVE` 结尾，并断言能规范化为 `caseSensitive=true`；同时断言其他奇数尾标记或 scalar `flags` 仍返回 `RedisSearchFailure.PROTOCOL`。
+
 - [ ] **Step 2: 增加真实错误 TAG Schema 集成测试**
 
 在 `RedisVectorIndexManagerIntegrationTest` 增加 imports：
@@ -1040,6 +1094,7 @@ void rejectsExistingIndexWithWrongTagSeparator() {
                             "TYPE", "FLOAT32",
                             "DIM", "4",
                             "DISTANCE_METRIC", "COSINE")))
+            .expectNext("OK")
             .verifyComplete();
 
     StepVerifier.create(manager(schema).ensureReady())
@@ -1066,6 +1121,7 @@ void rejectsExistingIndexWithoutCaseSensitiveTags() {
                             "TYPE", "FLOAT32",
                             "DIM", "4",
                             "DISTANCE_METRIC", "COSINE")))
+            .expectNext("OK")
             .verifyComplete();
 
     StepVerifier.create(manager(schema).ensureReady())
@@ -1090,7 +1146,7 @@ Run:
 mvn -Dtest=RedisIndexInfoParserTest,RedisVectorIndexManagerIntegrationTest test
 ```
 
-Expected: Parser Accessor 不存在；现有 Manager 只检查 `type=TAG`，错误 Separator/Case Index 被接受。
+Expected: 先独立运行 Manager Integration，错误 Case Index 被旧 Manager 接受，带 CASESENSITIVE 的真实 RESP2 奇数 attribute 被旧 Parser 报 PROTOCOL；随后 Parser Accessor 测试因方法不存在而 testCompile 失败。
 
 - [ ] **Step 4: 扩展 RedisIndexAttribute 与 Parser**
 
@@ -1106,6 +1162,32 @@ public record RedisIndexAttribute(
         String dataType,
         Integer dimensions,
         String distanceMetric) {
+}
+```
+
+Parser 构造属性前先在 attribute 边界规范化 RESP2 standalone flag：
+
+```java
+Map<String, Object> values = attributePairs(list(rawAttribute));
+```
+
+增加：
+
+```java
+private Map<String, Object> attributePairs(List<?> values) {
+    if (values.size() % 2 == 0) {
+        return pairs(values);
+    }
+    Object flag = values.getLast();
+    if (!"CASESENSITIVE".equalsIgnoreCase(text(flag))) {
+        throw protocol(null);
+    }
+    Map<String, Object> result = pairs(values.subList(0, values.size() - 1));
+    if (result.containsKey("flags")) {
+        throw protocol(null);
+    }
+    result.put("flags", List.of(flag));
+    return result;
 }
 ```
 

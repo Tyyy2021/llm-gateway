@@ -3,6 +3,7 @@ package com.llmgateway.semantic;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.llmgateway.config.GatewayProperties;
+import com.llmgateway.config.SemanticCacheConfigurationValidator;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -407,7 +408,10 @@ class OpenAiCompatibleEmbeddingClientTest {
         return new OpenAiCompatibleEmbeddingClient(
                 WebClient.builder(),
                 embedding,
-                new SemanticDependencyGuard(properties, registry),
+                new SemanticDependencyGuard(
+                        properties,
+                        registry,
+                        new SemanticCacheConfigurationValidator(properties)),
                 new SemanticEmbeddingTelemetry(registry));
     }
 }

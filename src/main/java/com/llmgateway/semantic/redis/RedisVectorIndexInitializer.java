@@ -21,26 +21,31 @@ public final class RedisVectorIndexInitializer implements ApplicationRunner {
     private static final Logger log = LoggerFactory.getLogger(
             RedisVectorIndexInitializer.class);
 
-    private final RedisVectorIndexManager manager;
+    private final RedisVectorIndexLifecycle lifecycle;
     private final SemanticDependencyGuard guard;
+    private final boolean enabled;
     private final Duration timeout;
 
     public RedisVectorIndexInitializer(
-            RedisVectorIndexManager manager,
+            RedisVectorIndexLifecycle lifecycle,
             SemanticDependencyGuard guard,
             GatewayProperties properties) {
-        this.manager = manager;
+        this.lifecycle = lifecycle;
         this.guard = guard;
+        this.enabled = properties.getCache().getSemantic().isEnabled();
         this.timeout = properties.getCache().getSemantic().getVectorStore().getTimeout();
     }
 
     @Override
     public void run(ApplicationArguments arguments) {
+        if (!enabled) {
+            return;
+        }
         try {
             guard.execute(
                             SemanticDependency.VECTOR_STORE,
                             timeout,
-                            manager::ensureReady)
+                            lifecycle::ensureReady)
                     .block(timeout.plusSeconds(1));
         } catch (RuntimeException error) {
             Throwable unwrapped = Exceptions.unwrap(error);

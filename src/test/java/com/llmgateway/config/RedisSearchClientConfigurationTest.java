@@ -13,11 +13,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RedisSearchClientConfigurationTest {
 
     @Test
-    void buildsStandaloneUriWithDatabaseCredentialsAndSsl() {
+    void buildsStandaloneDatabaseZeroUriWithCredentialsAndSsl() {
         RedisProperties redis = new RedisProperties();
         redis.setHost("redis.internal");
         redis.setPort(6380);
-        redis.setDatabase(3);
+        redis.setDatabase(0);
         redis.setUsername("gateway");
         redis.setPassword("test-password");
         redis.getSsl().setEnabled(true);
@@ -30,12 +30,64 @@ class RedisSearchClientConfigurationTest {
 
         assertThat(uri.getHost()).isEqualTo("redis.internal");
         assertThat(uri.getPort()).isEqualTo(6380);
-        assertThat(uri.getDatabase()).isEqualTo(3);
+        assertThat(uri.getDatabase()).isZero();
         assertThat(credentials).isNotNull();
         assertThat(credentials.getUsername()).isEqualTo("gateway");
         assertThat(new String(credentials.getPassword())).isEqualTo("test-password");
         assertThat(uri.isSsl()).isTrue();
         assertThat(uri.getTimeout()).isEqualTo(Duration.ofSeconds(2));
+    }
+
+    @Test
+    void buildsStandaloneDatabaseZeroUrlWithCredentialsSslAndTimeout() {
+        RedisProperties redis = new RedisProperties();
+        redis.setUrl("rediss://gateway:test-password@redis.internal:6380/0");
+        redis.setConnectTimeout(Duration.ofSeconds(3));
+
+        RedisURI uri = RedisSearchClientConfiguration.redisUri(redis);
+        RedisCredentials credentials = uri.getCredentialsProvider()
+                .resolveCredentials()
+                .block();
+
+        assertThat(uri.getHost()).isEqualTo("redis.internal");
+        assertThat(uri.getPort()).isEqualTo(6380);
+        assertThat(uri.getDatabase()).isZero();
+        assertThat(credentials).isNotNull();
+        assertThat(credentials.getUsername()).isEqualTo("gateway");
+        assertThat(new String(credentials.getPassword())).isEqualTo("test-password");
+        assertThat(uri.isSsl()).isTrue();
+        assertThat(uri.getTimeout()).isEqualTo(Duration.ofSeconds(3));
+    }
+
+    @Test
+    void rejectsNonzeroDatabaseFromProperties() {
+        RedisProperties configured = new RedisProperties();
+        configured.setDatabase(3);
+
+        assertThatThrownBy(() -> RedisSearchClientConfiguration.redisUri(configured))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic Redis Search requires database 0");
+    }
+
+    @Test
+    void rejectsNonzeroDatabaseFromUrl() {
+        RedisProperties url = new RedisProperties();
+        url.setUrl("redis://localhost:6379/3");
+
+        assertThatThrownBy(() -> RedisSearchClientConfiguration.redisUri(url))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic Redis Search requires database 0");
+    }
+
+    @Test
+    void rejectsNonzeroDatabasePropertyWhenUrlSelectsDatabaseZero() {
+        RedisProperties conflicting = new RedisProperties();
+        conflicting.setUrl("redis://localhost:6379/0");
+        conflicting.setDatabase(3);
+
+        assertThatThrownBy(() -> RedisSearchClientConfiguration.redisUri(conflicting))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic Redis Search requires database 0");
     }
 
     @Test

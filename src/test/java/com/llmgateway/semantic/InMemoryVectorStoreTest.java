@@ -1,6 +1,8 @@
 package com.llmgateway.semantic;
 
+import com.sun.management.ThreadMXBean;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.lang.management.ManagementFactory;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -157,6 +159,65 @@ class InMemoryVectorStoreTest {
 
         clock.advanceSeconds(11);
         assertThat(meterRegistry.get("gateway.semantic.cache.entries").gauge().value()).isZero();
+    }
+
+    @Test
+    void queryAndEntryKeepDefensiveCopies() {
+        float[] queryVector = {1, 0};
+        float[] entryVector = {1, 0};
+        SemanticCacheQuery query = query("tenant-a:deepseek-chat", queryVector, 1);
+        SemanticCacheEntry entry = entry(
+                "tenant-a:deepseek-chat",
+                "entry",
+                entryVector,
+                NOW.plusSeconds(60));
+
+        queryVector[0] = 0;
+        entryVector[0] = 0;
+        float[] returnedQuery = query.vector();
+        float[] returnedEntry = entry.embedding();
+        returnedQuery[0] = 0;
+        returnedEntry[0] = 0;
+
+        assertThat(query.vector()).containsExactly(1, 0);
+        assertThat(entry.embedding()).containsExactly(1, 0);
+    }
+
+    @Test
+    void searchDoesNotAllocateVectorCopiesPerCandidate() {
+        int dimensions = 1_024;
+        int candidates = 2_000;
+        InMemoryVectorStore store = new InMemoryVectorStore(
+                Clock.fixed(NOW, ZoneOffset.UTC), candidates);
+        float[] unit = new float[dimensions];
+        unit[0] = 1.0f;
+        for (int index = 0; index < candidates; index++) {
+            store.upsert(entry(
+                    "tenant-a:deepseek-chat",
+                    "entry-" + index,
+                    unit,
+                    NOW.plusSeconds(60),
+                    NOW.plusNanos(index))).block();
+        }
+        SemanticCacheQuery query = query(
+                "tenant-a:deepseek-chat",
+                unit,
+                3);
+        store.search(query).block();
+
+        ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+        assertThat(bean.isThreadAllocatedMemorySupported()).isTrue();
+        if (!bean.isThreadAllocatedMemoryEnabled()) {
+            bean.setThreadAllocatedMemoryEnabled(true);
+        }
+        long threadId = Thread.currentThread().threadId();
+        long before = bean.getThreadAllocatedBytes(threadId);
+
+        List<ScoredSemanticCacheEntry> results = store.search(query).block();
+
+        long allocated = bean.getThreadAllocatedBytes(threadId) - before;
+        assertThat(results).hasSize(3);
+        assertThat(allocated).isLessThan(8L * 1_024 * 1_024);
     }
 
     private SemanticCacheEntry entry(String namespace, String id, float[] embedding, Instant expiresAt) {

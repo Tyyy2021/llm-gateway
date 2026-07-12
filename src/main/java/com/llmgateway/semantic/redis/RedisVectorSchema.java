@@ -18,12 +18,12 @@ public record RedisVectorSchema(
                 semantic.getEmbedding().getSpaceId());
         int dimensions = semantic.getEmbedding().getDimensions();
         String canonical = String.join("\n",
-                "schema-version=1",
+                "schema-version=2",
                 "on=HASH",
                 "prefix=" + keys.indexPrefix(),
-                "namespace_hash=TAG",
-                "renderer_version=TAG",
-                "embedding_space=TAG",
+                "namespace_hash=TAG,SEPARATOR_COMMA,CASESENSITIVE,RAW_SHA256",
+                "renderer_version=TAG,SEPARATOR_COMMA,CASESENSITIVE,BASE64URL_NOPAD_UTF8_V1",
+                "embedding_space=TAG,SEPARATOR_COMMA,CASESENSITIVE,BASE64URL_NOPAD_UTF8_V1",
                 "vector=HNSW,FLOAT32," + dimensions + ",COSINE");
         return new RedisVectorSchema(
                 semantic.getEmbedding().getSpaceId(),
