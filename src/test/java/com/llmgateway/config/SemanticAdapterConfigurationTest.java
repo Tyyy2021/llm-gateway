@@ -7,6 +7,7 @@ import com.llmgateway.semantic.OpenAiCompatibleEmbeddingClient;
 import com.llmgateway.semantic.SemanticDependencyGuard;
 import com.llmgateway.semantic.SemanticEmbeddingTelemetry;
 import com.llmgateway.semantic.VectorStore;
+import com.llmgateway.semantic.redis.RedisStackVectorStore;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
@@ -80,9 +81,10 @@ class SemanticAdapterConfigurationTest {
     }
 
     @Test
-    void localAdaptersAreNotComponentScanned() {
+    void adaptersAreNotComponentScanned() {
         assertThat(LocalLexicalEmbeddingClient.class.isAnnotationPresent(Component.class)).isFalse();
         assertThat(InMemoryVectorStore.class.isAnnotationPresent(Component.class)).isFalse();
+        assertThat(RedisStackVectorStore.class.isAnnotationPresent(Component.class)).isFalse();
     }
 
     @Configuration(proxyBeanMethods = false)
