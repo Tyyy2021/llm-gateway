@@ -20,7 +20,11 @@ public final class RedisSearchResponseParser {
         List<RedisSearchHit> hits = new ArrayList<>();
         for (int index = 1; index < response.size(); index += 2) {
             byte[] key = bytes(response.get(index));
-            if (!(response.get(index + 1) instanceof List<?> rawFields)
+            Object fieldContainer = response.get(index + 1);
+            if (fieldContainer == null) {
+                continue;
+            }
+            if (!(fieldContainer instanceof List<?> rawFields)
                     || rawFields.size() % 2 != 0) {
                 throw protocol();
             }

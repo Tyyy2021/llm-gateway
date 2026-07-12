@@ -1,6 +1,7 @@
 package com.llmgateway.semantic.redis;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -35,6 +36,16 @@ class RedisSearchResponseParserTest {
                 .isInstanceOf(RedisSearchException.class)
                 .extracting(error -> ((RedisSearchException) error).failure())
                 .isEqualTo(RedisSearchFailure.PROTOCOL);
+    }
+
+    @Test
+    void skipsExpiredDocumentTombstonesWithNullFields() {
+        List<Object> response = Arrays.asList(1L, bytes("expired-key"), null);
+
+        RedisSearchResult result = new RedisSearchResponseParser().parseSearch(response);
+
+        assertThat(result.total()).isEqualTo(1);
+        assertThat(result.hits()).isEmpty();
     }
 
     private byte[] bytes(String value) {
