@@ -2,12 +2,12 @@ package com.llmgateway.semantic;
 
 import com.llmgateway.api.dto.ChatMessage;
 import com.llmgateway.api.dto.ChatRequest;
-import com.llmgateway.auth.ApiKeyInfo;
 import com.llmgateway.config.GatewayProperties;
 import com.llmgateway.pipeline.GatewayContext;
 import com.llmgateway.pipeline.GatewayResponse;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -104,16 +104,32 @@ public class DefaultSemanticCache implements SemanticCache {
     public Mono<SemanticCacheLookup> lookup(GatewayContext context) {
         RenderedPrompt rendered = renderer.render(context.request());
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
+        String cacheNamespace = namespace.namespace(context);
+        String namespaceHash = namespace.namespaceHash(context);
+        String embeddingSpace = semantic.getEmbedding().getSpaceId();
         return embeddingClient.embed(semantic.getEmbedding().getModel(), rendered.text())
-                .flatMap(vector -> vectorStore.search(namespace.namespace(context), vector, semantic.getTopK()))
-                .map(results -> results.stream()
-                        .filter(result -> rendered.version().equals(result.entry().rendererVersion()))
-                        .filter(result -> semantic.getEmbedding().getModel().equals(result.entry().embeddingModel()))
-                        .findFirst()
-                        .map(result -> result.similarity() >= semantic.getThreshold()
-                                ? SemanticCacheLookup.hit(result.entry().responseBody(), result.similarity())
-                                : SemanticCacheLookup.miss(result.similarity()))
-                        .orElseGet(SemanticCacheLookup::miss));
+                .flatMap(embedding -> {
+                    SemanticCacheProbe probe = new SemanticCacheProbe(
+                            rendered,
+                            cacheNamespace,
+                            namespaceHash,
+                            embeddingSpace,
+                            embedding);
+                    context.semanticCacheProbe(probe);
+                    return vectorStore.search(new SemanticCacheQuery(
+                            cacheNamespace,
+                            namespaceHash,
+                            rendered.version(),
+                            embeddingSpace,
+                            embedding.vector(),
+                            semantic.getTopK()));
+                })
+                .map(results -> toLookup(
+                        results,
+                        rendered.version(),
+                        embeddingSpace,
+                        semantic.getThreshold()))
+                .doOnError(error -> context.clearSemanticCacheProbe());
     }
 
     @Override
@@ -121,21 +137,45 @@ public class DefaultSemanticCache implements SemanticCache {
         if (!context.providerBackedResponse() || !isCacheable(context)) {
             return Mono.empty();
         }
-        RenderedPrompt rendered = renderer.render(context.request());
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
-        return embeddingClient.embed(semantic.getEmbedding().getModel(), rendered.text())
-                .flatMap(vector -> vectorStore.upsert(new SemanticCacheEntry(
-                        rendered.hash(),
-                        namespace.namespace(context),
-                        context.apiKey().map(ApiKeyInfo::tenant).orElse("anonymous"),
-                        context.request().getModel(),
-                        rendered.hash(),
-                        rendered.version(),
-                        semantic.getEmbedding().getModel(),
-                        vector,
+        String expectedNamespace = namespace.namespace(context);
+        String expectedNamespaceHash = namespace.namespaceHash(context);
+        String expectedSpace = semantic.getEmbedding().getSpaceId();
+        Instant createdAt = clock.instant();
+        return context.semanticCacheProbe()
+                .filter(probe -> probe.matches(
+                        expectedNamespace,
+                        expectedNamespaceHash,
+                        CanonicalPromptRenderer.VERSION,
+                        expectedSpace))
+                .map(probe -> vectorStore.upsert(new SemanticCacheEntry(
+                        probe.renderedPrompt().hash(),
+                        probe.namespace(),
+                        probe.namespaceHash(),
+                        probe.renderedPrompt().hash(),
+                        probe.renderedPrompt().version(),
+                        probe.embeddingSpace(),
+                        probe.embedding().vector(),
                         response.body(),
-                        Instant.now(clock),
-                        Instant.now(clock).plus(semantic.getTtl()))));
+                        createdAt,
+                        createdAt.plus(semantic.getTtl()))))
+                .orElseGet(Mono::empty);
+    }
+
+    private SemanticCacheLookup toLookup(
+            List<ScoredSemanticCacheEntry> results,
+            String rendererVersion,
+            String embeddingSpace,
+            double threshold) {
+        return results.stream()
+                .filter(result -> rendererVersion.equals(result.entry().rendererVersion()))
+                .filter(result -> embeddingSpace.equals(result.entry().embeddingSpace()))
+                .findFirst()
+                .map(result -> result.similarity() >= threshold
+                        ? SemanticCacheLookup.hit(
+                                result.entry().responseBody(), result.similarity())
+                        : SemanticCacheLookup.miss(result.similarity()))
+                .orElseGet(SemanticCacheLookup::miss);
     }
 
     private boolean bypass(GatewayContext context, SemanticBypassReason reason) {

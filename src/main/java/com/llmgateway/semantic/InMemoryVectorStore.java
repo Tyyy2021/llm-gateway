@@ -10,18 +10,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-@Component
 public class InMemoryVectorStore implements VectorStore {
 
     private final Clock clock;
     private final int maxEntriesPerNamespace;
     private final ConcurrentMap<String, List<SemanticCacheEntry>> entries = new ConcurrentHashMap<>();
 
-    @Autowired
     public InMemoryVectorStore(GatewayProperties properties, MeterRegistry meterRegistry) {
         this(
                 Clock.systemUTC(),
@@ -53,19 +49,33 @@ public class InMemoryVectorStore implements VectorStore {
     }
 
     @Override
-    public Mono<List<ScoredSemanticCacheEntry>> search(String namespace, float[] vector, int topK) {
+    public Mono<List<ScoredSemanticCacheEntry>> search(SemanticCacheQuery query) {
         return Mono.fromSupplier(() -> {
             Instant now = clock.instant();
-            List<SemanticCacheEntry> namespaceEntries = entries.computeIfAbsent(namespace, ignored -> new ArrayList<>());
+            List<SemanticCacheEntry> namespaceEntries = entries.get(query.namespace());
+            if (namespaceEntries == null) {
+                return List.of();
+            }
             synchronized (namespaceEntries) {
                 removeExpired(namespaceEntries, now);
                 return namespaceEntries.stream()
+                        .filter(entry -> entry.namespaceHash().equals(query.namespaceHash()))
+                        .filter(entry -> entry.rendererVersion().equals(query.rendererVersion()))
+                        .filter(entry -> entry.embeddingSpace().equals(query.embeddingSpace()))
                         .map(entry -> new ScoredSemanticCacheEntry(
-                                entry,
-                                LocalLexicalEmbeddingClient.cosine(vector, entry.embedding())))
+                                new SemanticCacheCandidate(
+                                        entry.id(),
+                                        entry.namespace(),
+                                        entry.namespaceHash(),
+                                        entry.promptHash(),
+                                        entry.rendererVersion(),
+                                        entry.embeddingSpace(),
+                                        entry.responseBody(),
+                                        entry.createdAt()),
+                                query.cosineSimilarity(entry)))
                         .sorted(Comparator.comparing(ScoredSemanticCacheEntry::similarity).reversed()
                                 .thenComparing(result -> result.entry().createdAt()))
-                        .limit(Math.max(topK, 0))
+                        .limit(query.topK())
                         .toList();
             }
         });

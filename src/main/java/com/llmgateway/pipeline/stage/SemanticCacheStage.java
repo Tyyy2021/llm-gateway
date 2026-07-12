@@ -60,7 +60,7 @@ public class SemanticCacheStage implements GatewayStage {
             return chain.next(context);
         }
         long lookupStartNanos = System.nanoTime();
-        return semanticCache.lookup(context)
+        return Mono.defer(() -> semanticCache.lookup(context))
                 .materialize()
                 .flatMap(signal -> handleLookupSignal(context, chain, signal, lookupStartNanos));
     }
@@ -106,7 +106,7 @@ public class SemanticCacheStage implements GatewayStage {
             recordStoreDuration(context, "skipped", storeStartNanos);
             return Mono.just(response);
         }
-        return semanticCache.store(context, response)
+        return Mono.defer(() -> semanticCache.store(context, response))
                 .doOnSuccess(ignored -> {
                     context.semanticStoreResult("SUCCESS");
                     recordStoreDuration(context, "success", storeStartNanos);

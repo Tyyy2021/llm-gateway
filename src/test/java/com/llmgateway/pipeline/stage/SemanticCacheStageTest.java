@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
@@ -84,16 +85,37 @@ class SemanticCacheStageTest {
         AtomicInteger providerCalls = new AtomicInteger();
         GatewayContext context = context();
 
-        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
-                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
-                .verifyComplete();
+        GatewayResponse response = stage.handle(context, providerChain(providerCalls)).block();
 
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(HttpStatus.OK);
+        assertThat(response.body()).isEqualTo(Map.of("answer", "provider"));
+        assertThat(context.semanticLookupResult()).contains("ERROR");
+        assertThat(context.semanticBypassReason()).contains("LOOKUP_ERROR");
         assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_BYPASS");
-        assertThat(context.semanticCacheStatus()).contains("BYPASS");
-        assertThat(context.semanticBypassReason()).contains(SemanticBypassReason.LOOKUP_ERROR.name());
         assertThat(providerCalls).hasValue(1);
         assertThat(semanticCache.lookupCalls).hasValue(1);
         assertThat(semanticCache.storeCalls).hasValue(0);
+    }
+
+    @Test
+    void providerErrorAfterSemanticMissDoesNotStore() {
+        TestSemanticCache semanticCache = TestSemanticCache.miss();
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, ignored -> {
+                    providerCalls.incrementAndGet();
+                    return Mono.error(new IllegalStateException("provider failed"));
+                }))
+                .expectErrorMessage("provider failed")
+                .verify();
+
+        assertThat(providerCalls).hasValue(1);
+        assertThat(semanticCache.lookupCalls).hasValue(1);
+        assertThat(semanticCache.storeCalls).hasValue(0);
+        assertThat(context.semanticStoreResult()).contains("SKIPPED");
     }
 
     @Test
@@ -118,13 +140,54 @@ class SemanticCacheStageTest {
         AtomicInteger providerCalls = new AtomicInteger();
         GatewayContext context = context();
 
-        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
-                .assertNext(response -> assertThat(response.body()).isEqualTo(Map.of("answer", "provider")))
-                .verifyComplete();
+        GatewayResponse response = stage.handle(context, providerChain(providerCalls)).block();
 
+        assertThat(response).isNotNull();
+        assertThat(response.status()).isEqualTo(HttpStatus.OK);
+        assertThat(response.body()).isEqualTo(Map.of("answer", "provider"));
+        assertThat(context.semanticStoreResult()).contains("FAILED");
         assertThat(context.cacheStatus()).isEqualTo("SEMANTIC_MISS");
         assertThat(providerCalls).hasValue(1);
         assertThat(semanticCache.storeCalls).hasValue(1);
+    }
+
+    @Test
+    void synchronousLookupFailureFailsOpenToProvider() {
+        SynchronousThrowingSemanticCache semanticCache =
+                new SynchronousThrowingSemanticCache(true);
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
+                .assertNext(response -> assertThat(response.body())
+                        .isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(providerCalls).hasValue(1);
+        assertThat(semanticCache.lookupCalls).hasValue(1);
+        assertThat(semanticCache.storeCalls).hasValue(0);
+        assertThat(context.semanticLookupResult()).contains("ERROR");
+        assertThat(context.semanticBypassReason()).contains("LOOKUP_ERROR");
+    }
+
+    @Test
+    void synchronousStoreFailureKeepsProviderResponse() {
+        SynchronousThrowingSemanticCache semanticCache =
+                new SynchronousThrowingSemanticCache(false);
+        SemanticCacheStage stage = new SemanticCacheStage(semanticCache);
+        AtomicInteger providerCalls = new AtomicInteger();
+        GatewayContext context = context();
+
+        StepVerifier.create(stage.handle(context, providerChain(providerCalls)))
+                .assertNext(response -> assertThat(response.body())
+                        .isEqualTo(Map.of("answer", "provider")))
+                .verifyComplete();
+
+        assertThat(providerCalls).hasValue(1);
+        assertThat(semanticCache.lookupCalls).hasValue(1);
+        assertThat(semanticCache.storeCalls).hasValue(1);
+        assertThat(context.semanticStoreResult()).contains("FAILED");
     }
 
     @Test
@@ -458,6 +521,36 @@ class SemanticCacheStageTest {
                 return Mono.error(new IllegalStateException("store failed"));
             }
             return Mono.empty();
+        }
+    }
+
+    private static final class SynchronousThrowingSemanticCache implements SemanticCache {
+        private final boolean throwOnLookup;
+        private final AtomicInteger lookupCalls = new AtomicInteger();
+        private final AtomicInteger storeCalls = new AtomicInteger();
+
+        private SynchronousThrowingSemanticCache(boolean throwOnLookup) {
+            this.throwOnLookup = throwOnLookup;
+        }
+
+        @Override
+        public boolean isCacheable(GatewayContext context) {
+            return true;
+        }
+
+        @Override
+        public Mono<SemanticCacheLookup> lookup(GatewayContext context) {
+            lookupCalls.incrementAndGet();
+            if (throwOnLookup) {
+                throw new IllegalStateException("synchronous lookup failure");
+            }
+            return Mono.just(SemanticCacheLookup.miss());
+        }
+
+        @Override
+        public Mono<Void> store(GatewayContext context, GatewayResponse response) {
+            storeCalls.incrementAndGet();
+            throw new IllegalStateException("synchronous store failure");
         }
     }
 

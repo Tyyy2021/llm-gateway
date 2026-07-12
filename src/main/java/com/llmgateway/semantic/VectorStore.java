@@ -5,7 +5,7 @@ import reactor.core.publisher.Mono;
 
 public interface VectorStore {
 
-    Mono<List<ScoredSemanticCacheEntry>> search(String namespace, float[] vector, int topK);
+    Mono<List<ScoredSemanticCacheEntry>> search(SemanticCacheQuery query);
 
     Mono<Void> upsert(SemanticCacheEntry entry);
 }

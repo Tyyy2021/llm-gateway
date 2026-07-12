@@ -4,5 +4,5 @@ import reactor.core.publisher.Mono;
 
 public interface EmbeddingClient {
 
-    Mono<float[]> embed(String model, String input);
+    Mono<EmbeddingResult> embed(String model, String input);
 }

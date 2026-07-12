@@ -6,10 +6,8 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-@Component
 public class LocalLexicalEmbeddingClient implements EmbeddingClient {
 
     public static final int DEFAULT_DIMENSIONS = 256;
@@ -27,8 +25,11 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
     }
 
     @Override
-    public Mono<float[]> embed(String model, String input) {
-        return Mono.fromSupplier(() -> embed(input));
+    public Mono<EmbeddingResult> embed(String model, String input) {
+        return Mono.fromSupplier(() -> {
+            float[] vector = embed(input);
+            return new EmbeddingResult(vector, "local-lexical", model, vector.length, null);
+        });
     }
 
     public static float cosine(float[] left, float[] right) {
@@ -37,9 +38,9 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
         double rightNorm = 0;
         int dimensions = Math.min(left.length, right.length);
         for (int i = 0; i < dimensions; i++) {
-            dot += left[i] * right[i];
-            leftNorm += left[i] * left[i];
-            rightNorm += right[i] * right[i];
+            dot += (double) left[i] * right[i];
+            leftNorm += (double) left[i] * left[i];
+            rightNorm += (double) right[i] * right[i];
         }
         if (leftNorm == 0 || rightNorm == 0) {
             return 0.0f;
@@ -66,7 +67,7 @@ public class LocalLexicalEmbeddingClient implements EmbeddingClient {
     private void normalize(float[] vector) {
         double sum = 0;
         for (float value : vector) {
-            sum += value * value;
+            sum += (double) value * value;
         }
         if (sum == 0) {
             return;

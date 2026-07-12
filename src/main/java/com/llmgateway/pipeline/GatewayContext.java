@@ -3,7 +3,9 @@ package com.llmgateway.pipeline;
 import com.llmgateway.api.dto.ChatRequest;
 import com.llmgateway.auth.ApiKeyInfo;
 import com.llmgateway.router.RoutingDecision;
+import com.llmgateway.semantic.SemanticCacheProbe;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
@@ -27,6 +29,7 @@ public class GatewayContext {
     private String semanticBypassReason;
     private String semanticLookupResult;
     private String semanticStoreResult;
+    private SemanticCacheProbe semanticCacheProbe;
 
     private GatewayContext(ChatRequest request, HttpHeaders requestHeaders) {
         this.requestId = UUID.randomUUID().toString();
@@ -154,5 +157,19 @@ public class GatewayContext {
 
     public void semanticStoreResult(String semanticStoreResult) {
         this.semanticStoreResult = semanticStoreResult;
+    }
+
+    public Optional<SemanticCacheProbe> semanticCacheProbe() {
+        return Optional.ofNullable(semanticCacheProbe);
+    }
+
+    public void semanticCacheProbe(SemanticCacheProbe semanticCacheProbe) {
+        this.semanticCacheProbe = Objects.requireNonNull(
+                semanticCacheProbe,
+                "semanticCacheProbe");
+    }
+
+    public void clearSemanticCacheProbe() {
+        this.semanticCacheProbe = null;
     }
 }
