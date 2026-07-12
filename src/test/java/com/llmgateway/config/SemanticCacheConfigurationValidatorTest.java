@@ -1,5 +1,6 @@
 package com.llmgateway.config;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -106,6 +107,16 @@ class SemanticCacheConfigurationValidatorTest {
                 .hasMessage("Semantic embedding circuit-breaker minimum calls must not exceed window size");
     }
 
+    @Test
+    void enabledRedisStackRequiresPositiveTimeoutAndPrefix() {
+        GatewayProperties properties = validRedisProperties();
+        properties.getCache().getSemantic().getVectorStore().setKeyPrefix(" ");
+
+        assertThatThrownBy(() -> new SemanticCacheConfigurationValidator(properties).validate())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("Semantic Redis key-prefix is required");
+    }
+
     private GatewayProperties validProperties() {
         GatewayProperties properties = new GatewayProperties();
         GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
@@ -118,6 +129,16 @@ class SemanticCacheConfigurationValidatorTest {
         embedding.setModel("text-embedding-v4");
         embedding.setDimensions(1024);
         embedding.setSpaceId("qwen-text-embedding-v4-1024-v1");
+        return properties;
+    }
+
+    private GatewayProperties validRedisProperties() {
+        GatewayProperties properties = new GatewayProperties();
+        GatewayProperties.Semantic semantic = properties.getCache().getSemantic();
+        semantic.setEnabled(true);
+        semantic.getVectorStore().setType("redis-stack");
+        semantic.getVectorStore().setKeyPrefix("llmgw:semantic");
+        semantic.getVectorStore().setTimeout(Duration.ofMillis(200));
         return properties;
     }
 }

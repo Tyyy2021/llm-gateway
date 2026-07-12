@@ -766,12 +766,42 @@ public class GatewayProperties {
     public static class SemanticVectorStore {
         private String type = "in-memory";
 
+        private String keyPrefix = "llmgw:semantic";
+
+        private boolean initializeSchema = true;
+
+        private Duration timeout = Duration.ofMillis(200);
+
         public String getType() {
             return type;
         }
 
         public void setType(String type) {
             this.type = type;
+        }
+
+        public String getKeyPrefix() {
+            return keyPrefix;
+        }
+
+        public void setKeyPrefix(String keyPrefix) {
+            this.keyPrefix = keyPrefix;
+        }
+
+        public boolean isInitializeSchema() {
+            return initializeSchema;
+        }
+
+        public void setInitializeSchema(boolean initializeSchema) {
+            this.initializeSchema = initializeSchema;
+        }
+
+        public Duration getTimeout() {
+            return timeout;
+        }
+
+        public void setTimeout(Duration timeout) {
+            this.timeout = timeout;
         }
     }
 

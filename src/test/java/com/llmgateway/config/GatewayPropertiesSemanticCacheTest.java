@@ -32,6 +32,10 @@ class GatewayPropertiesSemanticCacheTest {
         assertThat(semantic.getResilience().getEmbedding().getMinimumNumberOfCalls()).isEqualTo(10);
         assertThat(semantic.getResilience().getEmbedding().getWaitDurationOpen())
                 .isEqualTo(Duration.ofSeconds(30));
-        assertThat(semantic.getVectorStore().getType()).isEqualTo("in-memory");
+        GatewayProperties.SemanticVectorStore vectorStore = semantic.getVectorStore();
+        assertThat(vectorStore.getType()).isEqualTo("in-memory");
+        assertThat(vectorStore.getKeyPrefix()).isEqualTo("llmgw:semantic");
+        assertThat(vectorStore.isInitializeSchema()).isTrue();
+        assertThat(vectorStore.getTimeout()).isEqualTo(Duration.ofMillis(200));
     }
 }

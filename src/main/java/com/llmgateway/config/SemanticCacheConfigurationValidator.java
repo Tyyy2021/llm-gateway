@@ -70,8 +70,18 @@ public class SemanticCacheConfigurationValidator implements InitializingBean {
         }
 
         GatewayProperties.SemanticVectorStore vectorStore = semantic.getVectorStore();
-        require("in-memory".equals(vectorStore.getType()),
+        require(StringUtils.hasText(vectorStore.getType()),
+                "Semantic vector-store type is required");
+        require(Set.of("in-memory", "redis-stack").contains(vectorStore.getType()),
                 "Unsupported semantic vector-store type: " + vectorStore.getType());
+        if ("redis-stack".equals(vectorStore.getType())) {
+            require(StringUtils.hasText(vectorStore.getKeyPrefix()),
+                    "Semantic Redis key-prefix is required");
+            require(vectorStore.getTimeout() != null
+                            && !vectorStore.getTimeout().isZero()
+                            && !vectorStore.getTimeout().isNegative(),
+                    "Semantic Redis timeout must be positive");
+        }
         validateCircuitBreaker("embedding", semantic.getResilience().getEmbedding());
         validateCircuitBreaker("vector-store", semantic.getResilience().getVectorStore());
     }
